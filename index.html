@@ -37,6 +37,8 @@
     </div><button type="button" id="shuffle" class="quiet shuffle"><span aria-hidden="true">⇄</span> 换战队</button></div>
   </section>
   <aside id="online-notice" class="online-notice" aria-live="polite" hidden></aside>
+  <section id="lobby-roster" class="lobby-roster" aria-label="候场玩家" hidden></section>
+  <section id="map-board" class="map-board" aria-label="BO5 地图顺序" hidden></section>
   <nav id="phases" class="phases" aria-label="当前阶段"></nav>
   <div id="draft-arena" class="arena">
     <section id="blue" class="team blue" aria-label="蓝队阵容"></section>
@@ -63,7 +65,7 @@
 <dialog id="dialog"><form method="dialog">
   <div class="dialog-head"><h2 id="dialog-title"></h2><button type="submit" value="cancel" class="quiet" aria-label="关闭">×</button></div>
   <div id="dialog-body"></div>
-  <div class="dialog-actions"><button type="submit" value="cancel" class="quiet">返回</button><button type="submit" id="dialog-confirm" value="ok" class="primary">确认</button></div>
+  <div class="dialog-actions"><button type="submit" id="dialog-cancel" value="cancel" class="quiet">返回</button><button type="submit" id="dialog-confirm" value="ok" class="primary">确认</button></div>
 </form></dialog>
 <div id="live" class="sr-only" aria-live="polite"></div>
 <dialog id="online-dialog">

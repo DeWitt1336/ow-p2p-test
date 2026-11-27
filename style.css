@@ -228,3 +228,27 @@ dialog::backdrop{background:#07060dd5}
 .lobby-player{display:flex;align-items:center;justify-content:space-between;min-width:0;gap:6px;padding:3px 5px;border:1px solid #43384c;border-radius:4px}
 .lobby-player span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
 .lobby-player button{padding:3px 6px}
+
+.phases{grid-template-columns:repeat(6,minmax(0,1fr))}
+.lobby-roster,.map-board{margin:0 0 12px;padding:12px 15px;border:1px solid #45374b;border-radius:8px;background:#181622}
+.lobby-roster h2,.map-board h2{font-size:16px;color:#f1d49d}
+.lobby-roster h2 span{margin-left:5px;color:#c6bad0;font-size:14px;font-weight:600}
+.lobby-roster ul,.map-board ol{margin:8px 0 0;padding:0;list-style:none}
+.lobby-roster ul{display:flex;flex-wrap:wrap;gap:6px}
+.lobby-roster li{max-width:100%;overflow-wrap:anywhere;background:#242031;border:1px solid #534563;padding:4px 9px;border-radius:5px;font-size:14px}
+.map-board ol{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.map-board li{min-width:0;display:grid;gap:3px;background:#222033;border:1px solid #51445b;border-radius:5px;padding:7px 9px}
+.map-board li.map-active{border-color:var(--gold);box-shadow:inset 0 0 12px #ca9d5140}
+.map-board li span{color:#d2c3dc;font-size:13px}
+.map-board li .map-game{color:var(--gold);font-weight:700}
+.map-board li strong{color:#f6effa;overflow-wrap:anywhere}
+.roll-avatar{display:grid;justify-items:center;gap:5px;margin:0 auto 10px;padding:5px 13px 7px;background:#191725ed;border:1px solid currentColor;border-radius:8px;color:var(--gold);font-size:13px;font-weight:800;box-shadow:0 0 17px #080710b3}
+.roll-avatar.blue-text{color:var(--blue)}.roll-avatar.red-text{color:var(--red)}
+.roll-avatar:hover:not(:disabled){background:#33304a;box-shadow:0 0 18px currentColor}
+.roll-avatar:disabled{opacity:.7}
+.roll-face{width:65px;height:65px;border:1px solid currentColor;border-radius:7px;background:#2a273a;overflow:hidden;display:grid;place-items:center}
+.roll-face img{width:100%;height:100%;object-fit:cover}
+.match-own-hero{text-align:center;margin:0 auto 15px}
+.match-own-hero .roll-avatar{margin-bottom:5px}
+.match-own-hero p{color:var(--muted);font-size:13px}
+@media(max-width:650px){.phases{grid-template-columns:repeat(3,minmax(0,1fr))}.map-board ol{grid-template-columns:repeat(3,minmax(0,1fr))}}

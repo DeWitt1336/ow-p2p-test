@@ -10,7 +10,33 @@ const Draft = (() => {
     ? ['tank', 'tank', 'damage', 'damage', 'support', 'support']
     : ['tank', 'damage', 'damage', 'support', 'support'];
   const banLimit = 4;
+  const firstPickCount = 6;
+  const mapTypes = [
+    { name: '控制', maps: ['漓江塔', '伊利奥斯', '尼泊尔', '绿洲城', '釜山', '南极半岛', '萨摩亚'] },
+    { name: '运载目标', maps: ['多拉多', '66号公路', '监测站：直布罗陀', '渣客镇', '里阿尔托', '哈瓦那', '皇家赛道', '香巴里寺院'] },
+    { name: '混合', maps: ['国王大道', '好莱坞', '努巴尼', '艾兴瓦尔德', '暴雪世界', '中城', '帕拉伊苏'] },
+    { name: '机动推进', maps: ['新皇后街', '斗兽场', '埃斯佩兰萨', '鲁纳塞彼'] },
+    { name: '闪点作战', maps: ['新渣客城', '苏拉瓦萨', '阿特利斯'] }
+  ];
+  const mapBeat = 1450;
   const choose = items => items[Math.floor(Math.random() * items.length)];
+  const banWaveLimit = state => state.turn >= firstPickCount ? banLimit : 2;
+
+  function shuffle(items) {
+    const result = items.slice();
+    for (let index = result.length - 1; index > 0; index--) {
+      const other = Math.floor(Math.random() * (index + 1));
+      [result[index], result[other]] = [result[other], result[index]];
+    }
+    return result;
+  }
+
+  function drawMaps(state) {
+    state.maps = shuffle(mapTypes.map((_, index) => index))
+      .map(type => ({ type, map: choose(mapTypes[type].maps) }));
+    state.mapStarted = Date.now();
+    state.phase = 'maps';
+  }
 
   function create(size, previous = [], pickMode = 'random') {
     const blue = choose(TEAMS.filter(team => team[0] !== previous[0]?.[0]));
@@ -18,20 +44,20 @@ const Draft = (() => {
     return {
       size, teams: [blue, red], phase: 'ban', bans: [], picks: [[], []],
       retired: [null, null], turn: 0, pickMode,
-      swaps: [null, null], locked: [false, false], lastChange: null,
+      locked: [false, false], lastChange: null, maps: [], mapStarted: null,
       round: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
     };
   }
 
-  function ban(state, id) {
-    if (state.phase !== 'ban' || state.bans.length >= banLimit || state.bans.includes(id)) return false;
-    state.bans.push(id);
-    return true;
+  function canBanHero(state, id) {
+    return state.phase === 'ban' && state.bans.length < banWaveLimit(state) &&
+      !state.bans.includes(id) && !state.picks.some(picks => picks.includes(id));
   }
 
-  function start(state) {
-    if (state.phase !== 'ban' || state.bans.length !== banLimit) return false;
-    state.phase = 'pick';
+  function ban(state, id) {
+    if (!canBanHero(state, id)) return false;
+    state.bans.push(id);
+    if (state.bans.length === banWaveLimit(state)) state.phase = 'pick';
     return true;
   }
 
@@ -53,6 +79,7 @@ const Draft = (() => {
     state.picks[team].push(hero.id);
     state.turn++;
     if (state.turn === state.size * 2) state.phase = 'reroll';
+    else if (state.turn === firstPickCount && state.bans.length === 2) state.phase = 'ban';
     return true;
   }
 
@@ -74,27 +101,16 @@ const Draft = (() => {
     return true;
   }
 
-  function requestSwap(state, team, from, to) {
+  function swapHeroes(state, team, from, to) {
     const lineup = state.picks[team];
-    if (state.phase !== 'exchange' || state.locked[team] || state.swaps[team] || from === to ||
+    if (state.phase !== 'exchange' || state.locked[team] || from === to ||
         !Number.isInteger(from) || !Number.isInteger(to) || !lineup?.[from] || !lineup[to]) return false;
-    state.swaps[team] = { from, to };
-    return true;
-  }
-
-  function settleSwap(state, team, accept) {
-    const proposal = state.swaps[team];
-    if (state.phase !== 'exchange' || state.locked[team] || !proposal) return false;
-    if (accept) {
-      const roster = state.picks[team];
-      [roster[proposal.from], roster[proposal.to]] = [roster[proposal.to], roster[proposal.from]];
-    }
-    state.swaps[team] = null;
+    [lineup[from], lineup[to]] = [lineup[to], lineup[from]];
     return true;
   }
 
   function lockLineup(state, team) {
-    if (state.phase !== 'exchange' || state.locked[team] || state.swaps[team]) return false;
+    if (state.phase !== 'exchange' || state.locked[team]) return false;
     state.locked[team] = true;
     if (state.locked.every(Boolean)) state.phase = 'final';
     return true;
@@ -118,12 +134,8 @@ const Draft = (() => {
   }
 
   function randomTeams(players, size) {
-    const shuffled = Object.entries(players);
+    const shuffled = shuffle(Object.entries(players));
     if (!shuffled.length || shuffled.length > size * 2) return null;
-    for (let index = shuffled.length - 1; index > 0; index--) {
-      const other = Math.floor(Math.random() * (index + 1));
-      [shuffled[index], shuffled[other]] = [shuffled[other], shuffled[index]];
-    }
     const half = Math.ceil(shuffled.length / 2);
     const teams = [shuffled.slice(0, half), shuffled.slice(half)];
     return {
@@ -132,8 +144,8 @@ const Draft = (() => {
     };
   }
 
-  return { create, roles, banLimit, choose, ban, start, target, candidates, pick, reroll,
-    knownTeam, beginExchange, requestSwap, settleSwap, lockLineup, matchCandidates, matchChange, randomTeams };
+  return { create, roles, banLimit, firstPickCount, banWaveLimit, canBanHero, choose, ban, target, candidates, pick, reroll,
+    knownTeam, beginExchange, swapHeroes, lockLineup, matchCandidates, matchChange, randomTeams, drawMaps, mapTypes, mapBeat };
 })();
 
 if (typeof module !== 'undefined') module.exports = Draft;

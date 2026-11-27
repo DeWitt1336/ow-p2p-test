@@ -1,11 +1,11 @@
 const OnlineDraft = (() => {
   const endpoint = 'wss://ow-bp-server.caijunyan123.workers.dev';
-  const storageKey = 'ow-online-host-v4';
+  const storageKey = 'ow-online-host-v5';
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const curve = { name: 'ECDSA', namedCurve: 'P-256' };
   const signature = { name: 'ECDSA', hash: 'SHA-256' };
-  const packetPrefix = 'OWBP3 ';
+  const packetPrefix = 'OWBP4 ';
   const roomPattern = /^bp-[a-f0-9]{32}$/;
 
   const pack = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))

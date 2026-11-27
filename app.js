@@ -16,8 +16,10 @@
     try {
       const saved = JSON.parse(sessionStorage.getItem(storageKey));
       if (saved && [5, 6].includes(saved.size)) {
-        return { swaps: [null, null], locked: [false, false], lastChange: null, round: Date.now().toString(36),
+        const restored = { locked: [false, false], lastChange: null, maps: [], mapStarted: null, round: Date.now().toString(36),
           ...saved, pickMode: saved.pickMode === 'manual' ? 'manual' : 'random' };
+        if (restored.phase === 'ban' && restored.bans.length >= Draft.banWaveLimit(restored)) restored.phase = 'pick';
+        return restored;
       }
     } catch {}
     return Draft.create(5);
@@ -45,13 +47,13 @@
   let players = {};
   let swapSource = null;
   let matchSlot = null;
-  let matchMode = 'random';
   let matchHero = '';
+  let mapTimer;
   const idPattern = /^[\p{L}\p{N}_.# -]{1,24}$/u;
   const validName = name => typeof name === 'string' && idPattern.test(name) && name === name.trim();
   const manual = () => state.pickMode === 'manual';
   const selectionTarget = () => state.phase === 'pick' ? Draft.target(state) : selectedSlot;
-  const canBan = () => state.phase === 'ban' && state.bans.length < Draft.banLimit;
+  const canBan = () => state.phase === 'ban' && state.bans.length < Draft.banWaveLimit(state);
   const canSelect = () => manual() && (state.phase === 'pick' || state.phase === 'reroll' && selectedSlot);
   const pause = delay => new Promise(resolve => setTimeout(resolve, delay));
 
@@ -144,10 +146,17 @@
   }
 
   function renderPhases() {
-    const active = ['ban', 'pick', 'reroll', 'exchange', 'final'].indexOf(state.phase);
-    const counts = [`${state.bans.length}/4`, `${state.turn}/${state.size * 2}`, '', state.phase === 'final' ? '已锁定' : ''];
-    byId('phases').innerHTML = ['禁用', manual() ? '自选英雄' : '随机抽取', '阵容确认', '队内交换'].map((label, index) => {
-      const current = index === Math.min(3, active);
+    const secondWave = state.turn >= Draft.firstPickCount && (state.bans.length > 2 || state.phase === 'ban');
+    const active = state.phase === 'maps' || roomDetails && !roomAssigned() ? -1
+      : state.phase === 'ban' ? (secondWave ? 2 : 0)
+      : state.phase === 'pick' ? (state.turn >= Draft.firstPickCount ? 3 : 1)
+      : state.phase === 'reroll' ? 4 : state.phase === 'exchange' ? 5 : 6;
+    const pick = manual() ? '选' : '抽';
+    const labels = ['首轮 Ban', `${pick} 3`, '次轮 Ban', `${pick} ${state.size - 3}`, '阵容确认', '队内交换'];
+    const counts = [`${Math.min(state.bans.length, 2)}/2`, `${Math.min(state.turn, 6)}/6`,
+      `${Math.max(0, state.bans.length - 2)}/2`, `${Math.max(0, state.turn - 6)}/${state.size * 2 - 6}`, '', state.phase === 'final' ? '已锁定' : ''];
+    byId('phases').innerHTML = labels.map((label, index) => {
+      const current = index === Math.min(5, active);
       const done = index < active;
       return `<div class="phase ${current ? 'active' : ''} ${done ? 'done' : ''}" ${current ? 'aria-current="step"' : ''}><b>${label}</b>${counts[index]}</div>`;
     }).join('');
@@ -155,7 +164,7 @@
 
   function actionButton(label, action, type = 'primary', disabled = false) {
     const allowed = action === 'copy' || (action === 'room-start' ? canManage()
-      : ['start', 'final'].includes(action) ? canManage() && (!roomDetails || roomAssigned()) : canAct(activeTeam()));
+      : action === 'final' ? canManage() && (!roomDetails || roomAssigned()) : canAct(activeTeam()));
     return `<button type="button" data-action="${action}" class="${type}" ${disabled || !allowed ? 'disabled' : ''}>${label}</button>`;
   }
 
@@ -170,6 +179,47 @@
       <h2>${title}</h2><p>${note}</p>${locked ? `<span class="lock-stamp">${locked}</span>` : ''}${actions ? `<div class="stage-actions">${actions}</div>` : ''}`;
   }
 
+  function renderLobby() {
+    const panel = byId('lobby-roster');
+    panel.hidden = !roomDetails || roomAssigned();
+    if (panel.hidden) return;
+    const names = Object.values(players);
+    panel.innerHTML = `<h2>候场玩家 <span>${names.length}/${state.size * 2}</span></h2>
+      ${names.length ? `<ul>${names.map(name => `<li>${name}</li>`).join('')}</ul>` : '<p>等待房主同步名单…</p>'}`;
+  }
+
+  function renderMaps() {
+    const panel = byId('map-board');
+    panel.hidden = !state.maps?.length;
+    if (panel.hidden) return;
+    const elapsed = state.phase === 'maps' && !reduceMotion.matches ? Math.max(0, Date.now() - state.mapStarted) : Infinity;
+    panel.innerHTML = `<h2>BO5 地图顺序</h2><ol>${state.maps.map(({ type, map }, index) => {
+      const time = elapsed - index * Draft.mapBeat;
+      const active = time >= 0 && time < Draft.mapBeat;
+      const group = Draft.mapTypes[type];
+      const mode = time < 0 ? '待抽类型' : time < 570 ? Draft.mapTypes[Math.floor(time / 110) % Draft.mapTypes.length].name : group.name;
+      const title = time < 570 ? '待抽地图' : time < 1130 ? group.maps[Math.floor((time - 570) / 110) % group.maps.length] : map;
+      return `<li class="${active ? 'map-active' : ''}"><span class="map-game">第 ${index + 1} 局</span><span>${mode}</span><strong>${title}</strong></li>`;
+    }).join('')}</ol>`;
+  }
+
+  function keepMapDrawMoving() {
+    if (state.phase !== 'maps') {
+      clearInterval(mapTimer);
+      mapTimer = null;
+      return;
+    }
+    if (mapTimer) return;
+    mapTimer = setInterval(() => {
+      if (roomDetails?.role === 'host' && Date.now() - state.mapStarted >= Draft.mapTypes.length * Draft.mapBeat) {
+        state.phase = 'ban';
+        save();
+        render();
+        syncRoom();
+      } else renderMaps();
+    }, 110);
+  }
+
   function renderStage() {
     if (roomDetails && !roomAssigned()) {
       viewStage({ badge: '联机候场', title: '等待随机分队',
@@ -177,22 +227,24 @@
         actions: roomDetails.role === 'host' ? actionButton('随机分队并开始 BP', 'room-start') : '' });
       return;
     }
+    if (state.phase === 'maps') {
+      viewStage({ badge: 'BO5', title: '正在抽取地图', note: '依次抽取地图类型和地图，抽完进入首轮 Ban。', effect: 'map-draw' });
+      return;
+    }
     const team = activeTeam();
     const teamLabel = team < 0 ? '' : seatIdentity(team, activeIndex()) || `${sides[team]} · ${state.teams[team][0]}`;
     const preview = catalog.get(selectedHeroId);
     if (state.phase === 'ban') {
-      if (state.bans.length === Draft.banLimit) {
-        viewStage({ badge: '禁用完成', title: '全局禁用已生效', note: `接下来由蓝队队长先${manual() ? '选' : '抽'}重装。`, actions: actionButton(manual() ? '开始选人' : '开始抽取', 'start') });
-        return;
-      }
-      viewStage({ badge: preview ? `${teamLabel} · 预选禁用` : teamLabel, title: preview?.name ?? '选择禁用英雄',
-        note: preview ? `${roleNames[preview.role]} · 确认后双方都无法使用` : '从下方英雄池任选一位，双方各 Ban 2 位。',
+      const wave = state.turn >= Draft.firstPickCount ? '次轮 Ban' : '首轮 Ban';
+      viewStage({ badge: `${teamLabel} · ${wave}`, title: preview?.name ?? '选择禁用英雄',
+        note: preview ? `${roleNames[preview.role]} · 确认后双方都无法使用` : '本轮每队禁用 1 位英雄。',
         actions: actionButton('确认禁用', 'ban', `primary ${preview ? 'confirm-selection' : ''}`, !preview),
         hero: preview, effect: preview ? 'ban-preview' : '' });
       return;
     }
     if (state.phase === 'pick') {
-      const role = roleNames[Draft.target(state).role];
+      const target = Draft.target(state);
+      const role = roleNames[target.role];
       if (manual()) {
         viewStage({ badge: `${teamLabel} · 待选${role}`, title: preview?.name ?? `选择${role}英雄`,
           note: preview ? '已预选，可以更换或确认锁定。' : `请当前队长从下方英雄池选择${role}。`,
@@ -201,7 +253,7 @@
         return;
       }
       viewStage({ badge: `${teamLabel} · 待抽${role}`, title: latest?.hero.name ?? '轮到你抽取',
-        note: latest ? `${sides[latest.team]}已抽到${roleNames[latest.hero.role]} · ${sides[team]}接着抽${role}` : '请当前队伍的队长点击抽取。',
+        note: latest ? `${sides[latest.team]}已抽到${roleNames[latest.hero.role]} · ${sides[team]}接着抽${role}` : '轮到的队员或队长可以直接抽取。',
         actions: actionButton(`${sides[team]}抽${role}`, 'pick'), hero: latest?.hero });
       return;
     }
@@ -236,7 +288,7 @@
     const selecting = canSelect();
     const interactive = canBan() || selecting;
     const section = byId('pool-section');
-    section.hidden = state.phase !== 'ban' && !selecting;
+    section.hidden = Boolean(roomDetails && !roomAssigned()) || state.phase !== 'ban' && !selecting;
     if (section.hidden) return;
     const target = selectionTarget();
     const role = selecting ? Draft.roles(state.size)[target.index] : filter;
@@ -247,9 +299,10 @@
       && (hero.name.includes(query) || hero.english.toLowerCase().includes(query) || hero.id.includes(query)));
     byId('pool').innerHTML = visible.length ? visible.map(hero => {
       const banned = state.bans.includes(hero.id);
-      const taken = selecting && (alreadyPicked.includes(hero.id) || state.retired[target.team] === hero.id);
+      const picked = state.phase === 'ban' && state.picks.some(picks => picks.includes(hero.id));
+      const taken = picked || selecting && (alreadyPicked.includes(hero.id) || state.retired[target.team] === hero.id);
       return `<button type="button" data-hero="${hero.id}" class="hero ${banned ? 'banned' : taken ? 'taken' : ''}"
-        aria-label="${hero.name}，${roleNames[hero.role]}${banned ? '，已禁用' : taken ? '，本队已用' : ''}"
+        aria-label="${hero.name}，${roleNames[hero.role]}${banned ? '，已禁用' : picked ? '，已选入阵容' : taken ? '，本队已用' : ''}"
         aria-pressed="${selectedHeroId === hero.id}" ${banned || taken || !interactive || rolling || !canAct(activeTeam()) ? 'disabled' : ''}>
         ${portrait(hero, 'loading="lazy"')}<span>${hero.name}</span></button>`;
     }).join('') : '<p class="empty">没有找到匹配的英雄。</p>';
@@ -258,24 +311,24 @@
   function renderMatchup() {
     const matchup = byId('matchup');
     const exchanging = state.phase === 'exchange';
+    const own = personalSeat();
     const teams = state.teams.map(([short, name], team) => {
-      const proposal = state.swaps[team];
       const choosing = exchanging && swapSource?.team === team;
       const roster = state.picks[team].map((id, index) => {
         const hero = catalog.get(id);
         const role = hero.role;
-        const usable = exchanging ? !state.locked[team] && !proposal && (choosing || canAct(team, index)) : canAct(team, index);
+        const usable = exchanging ? !state.locked[team] && (!roomDetails ||
+          room?.ready() && own?.team === team && own.index !== index) : canAct(team, index);
         const selected = (exchanging ? swapSource : matchSlot)?.team === team && (exchanging ? swapSource : matchSlot)?.index === index;
-        const marked = exchanging && (proposal?.from === index || proposal?.to === index);
         const changed = !exchanging && state.lastChange?.team === team && state.lastChange.index === index;
         return `<li class="matchup-card">
-          <button type="button" class="matchup-pick ${marked ? 'swap-marked' : ''} ${changed ? 'matchup-changed' : ''}" data-match-team="${team}" data-match-index="${index}" aria-pressed="${selected}" ${usable ? '' : 'disabled'}>
+          <button type="button" class="matchup-pick ${changed ? 'matchup-changed' : ''}" data-match-team="${team}" data-match-index="${index}" aria-pressed="${selected}" ${usable ? '' : 'disabled'}>
           ${portrait(hero)}
           <div class="matchup-card-info"><span>${roleMarks[role]} ${roleNames[role]}</span><strong>${hero.name}</strong>${seatIdentity(team, index) ? `<small>${seatIdentity(team, index)}</small>` : ''}</div>
           </button>
         </li>`;
       }).join('');
-      const swapControls = exchanging ? exchangeControls(team, proposal, choosing) : '';
+      const swapControls = exchanging ? exchangeControls(team, choosing) : '';
       return `<section class="matchup-team ${team ? 'matchup-red' : 'matchup-blue'}" aria-label="${sides[team]}阵容">
         <header class="matchup-team-title">
           <span class="matchup-monogram" aria-hidden="true">${short}</span>
@@ -294,22 +347,34 @@
         <div><p>${state.size}v${state.size} · ${manual() ? '自选' : '随机'} BP</p><h2 id="matchup-title" tabindex="-1">${exchanging ? '队内交换' : '阵容对抗'}</h2></div>
         ${exchanging ? '' : actionButton('复制阵容', 'copy', 'quiet')}
       </header>
+      ${exchanging ? '' : renderOwnHero()}
       <div class="matchup-sides">${teams[0]}<div class="matchup-vs" aria-hidden="true"><span>VS</span></div>${teams[1]}</div>
       <div class="matchup-bans"><h3>全局禁用</h3><ul>${bans}</ul></div>`;
   }
 
-  function exchangeControls(team, proposal, choosing) {
-    const button = (label, action, allowed = true) =>
-      `<button type="button" class="quiet" data-exchange="${action}" data-team="${team}" ${allowed ? '' : 'disabled'}>${label}</button>`;
+  const randomMatchSlot = () => roomDetails ? personalSeat() : matchSlot;
+
+  function renderOwnHero() {
+    const slot = randomMatchSlot();
+    if (!slot) return '';
+    const { team, index } = slot;
+    const hero = catalog.get(state.picks[team]?.[index]);
+    if (!hero) return '';
+    const enabled = canAct(team, index) && Draft.matchCandidates(state, HEROES, team, index).length > 0;
+    return `<div class="match-own-hero">
+      <button type="button" class="roll-avatar ${sideClasses[team]}" data-action="random-match"
+        aria-label="随机更换${roomDetails ? '自己的英雄' : '所选英雄'}，当前${hero.name}" ${enabled ? '' : 'disabled'}>
+        <span class="roll-face">${portrait(hero)}</span><strong>${hero.name}</strong><span>点击随机更换</span>
+      </button>
+      <p>${seatIdentity(team, index) || sides[team]} · ${roleNames[hero.role]}</p>
+    </div>`;
+  }
+
+  function exchangeControls(team, choosing) {
     if (state.locked[team]) return '<div class="exchange-actions"><p>本队已锁定</p></div>';
-    if (proposal) {
-      const [from, to] = [proposal.from, proposal.to].map(index => catalog.get(state.picks[team][index]).name);
-      const approve = canAct(team, proposal.to);
-      return `<div class="exchange-actions"><p>${from} ↔ ${to}</p>${button('同意交换', 'accept', approve)}
-        ${button('拒绝 / 取消', 'decline', approve || canAct(team, proposal.from))}</div>`;
-    }
-    return `<div class="exchange-actions"><p>${choosing ? '点选想交换的队友' : '点自己的英雄发起交换'}</p>
-      ${button('锁定本队阵容', 'lock', canAct(team, 0))}</div>`;
+    const hint = roomDetails ? '点队友头像，立即交换英雄' : choosing ? '点要换的另一张头像' : '点两张头像交换英雄';
+    return `<div class="exchange-actions"><p>${hint}</p>
+      <button type="button" class="quiet" data-exchange="lock" data-team="${team}" ${canAct(team, 0) ? '' : 'disabled'}>锁定本队阵容</button></div>`;
   }
 
   function renderMatchControls() {
@@ -322,12 +387,12 @@
     const options = current ? Draft.matchCandidates(state, HEROES, team, index) : [];
     const summary = change ? `${seatIdentity(change.team, change.index) || sides[change.team]} 将${catalog.get(change.from).name}换成了${catalog.get(change.to).name}` : '';
     panel.innerHTML = `<div class="pool-head"><div><h2 id="match-controls-title">对战中换英雄</h2>
-      <p>${current ? `${seatIdentity(team, index) || sides[team]} · 当前 ${current.name} · ${roleNames[current.role]}` : '点选上方的英雄卡，再随机或自选同职责英雄。'}</p></div></div>
+      <p>${current ? `${seatIdentity(team, index) || sides[team]} · 当前 ${current.name} · ${roleNames[current.role]}`
+        : '点选阵容里的英雄卡，自选同职责英雄。'}</p></div></div>
       ${current ? `<form id="match-change-form" class="match-change-form">
-        <label>换人方式 <select name="mode"><option value="random" ${matchMode === 'random' ? 'selected' : ''}>随机</option><option value="manual" ${matchMode === 'manual' ? 'selected' : ''}>自选</option></select></label>
-        ${matchMode === 'manual' ? `<label>新英雄 <select name="hero" required><option value="">请选择</option>${options.map(hero =>
-          `<option value="${hero.id}" ${matchHero === hero.id ? 'selected' : ''}>${hero.name}</option>`).join('')}</select></label>` : ''}
-        <button type="submit" class="primary" ${options.length ? '' : 'disabled'}>${matchMode === 'random' ? '随机换英雄' : '确认更换'}</button>
+        <label>新英雄 <select name="hero" required><option value="">请选择</option>${options.map(hero =>
+          `<option value="${hero.id}" ${matchHero === hero.id ? 'selected' : ''}>${hero.name}</option>`).join('')}</select></label>
+        <button type="submit" class="primary" ${options.length ? '' : 'disabled'}>确认更换</button>
       </form>` : ''}
       ${summary ? `<p class="match-change-note" role="status">${summary}</p>` : ''}`;
   }
@@ -347,6 +412,9 @@
     byId('shuffle').disabled = started || rolling || !canManage();
     byId('new').disabled = rolling || !canManage();
     renderPhases();
+    renderLobby();
+    renderMaps();
+    keepMapDrawMoving();
     const showingLineups = state.phase === 'exchange' || state.phase === 'final';
     byId('draft-arena').hidden = showingLineups;
     byId('matchup').hidden = !showingLineups;
@@ -363,12 +431,12 @@
 
   function reset(size) {
     state = Draft.create(size, state.teams, state.pickMode);
+    if (roomDetails?.role === 'host' && roomAssigned()) Draft.drawMaps(state);
     filter = 'all';
     query = '';
     selectedHeroId = selectedSlot = latest = null;
     motion = landed = null;
     swapSource = matchSlot = null;
-    matchMode = 'random';
     matchHero = '';
     byId('search').value = '';
     save();
@@ -386,11 +454,12 @@
     syncRoom();
   }
 
-  function ask(title, body, confirm, action) {
+  function ask(title, body, confirm, action, cancel = '返回') {
     byId('dialog-title').textContent = title;
     byId('dialog-body').innerHTML = body;
     byId('dialog-confirm').hidden = !action;
     byId('dialog-confirm').textContent = confirm;
+    byId('dialog-cancel').textContent = cancel;
     dialogAction = action;
     dialog.returnValue = '';
     dialog.showModal();
@@ -584,7 +653,7 @@
     else ask('开始新一局？', '<p>当前局的禁用和阵容会清空。</p>', '开始新局', () => reset(state.size));
   });
   byId('rules').addEventListener('click', () => ask('对局规则', `
-    <ul><li>蓝队先手，双方交替 Ban，各禁用 2 位英雄。可跨职责，禁用对双方生效。</li>
+    <ul><li>蓝队先手。每队先 Ban 1、选 3，再 Ban 1、选剩余 2 或 3 位。已进入任一队阵容的英雄不能再 Ban。</li>
     <li>双方按重装、输出、支援顺序交替选人。5v5 每队 1 / 2 / 2，6v6 每队 2 / 2 / 2。</li>
     <li>随机模式由当前队长点击抽取，自选模式由当前队长点选英雄再锁定。</li>
     <li>双方英雄池独立，可以抽到同一个英雄。同一队内不会重复。</li>
@@ -623,16 +692,16 @@
   function applyAction(action, data, actor, host = false) {
     if (rolling) return false;
     const active = activeTeam();
-    if (['swap-request', 'swap-accept', 'swap-decline', 'team-lock', 'match-change'].includes(action)) {
+    if (['swap', 'team-lock', 'match-change'].includes(action)) {
       return applyLineupAction(action, data, actor);
     }
-    if (['start', 'final'].includes(action)) {
+    if (action === 'final') {
       if (actor !== null && !host) return false;
     } else if (action !== 'slot' && !controls(actor, active, activeIndex())) return false;
     switch (action) {
       case 'preview': {
         const hero = catalog.get(data);
-        if (!hero || state.bans.includes(data) || !canBan() && !canSelect()) return false;
+        if (!hero || !canSelect() && !Draft.canBanHero(state, data)) return false;
         if (canSelect()) {
           const { team, index } = selectionTarget();
           if (!Draft.candidates(state, HEROES, team, index).includes(hero)) return false;
@@ -658,16 +727,11 @@
       }
       case 'ban': {
         const hero = catalog.get(selectedHeroId);
-        if (!hero || !canBan() || state.bans.includes(hero.id)) return false;
+        if (!hero || !Draft.canBanHero(state, hero.id)) return false;
         void lockHero({ hero, team: active, slotKey: `ban-${state.bans.length}`, kind: 'ban',
           commit: () => Draft.ban(state, hero.id) });
         return true;
       }
-      case 'start':
-        if (!Draft.start(state)) return false;
-        clearPoolSearch();
-        byId('stage').scrollIntoView({ block: 'nearest' });
-        break;
       case 'pick': {
         if (state.phase !== 'pick' || manual() && !selectedHeroId) return false;
         void selectHero(Draft.target(state), false);
@@ -706,23 +770,16 @@
     if (![0, 1].includes(team)) return false;
     let changed = false;
     switch (action) {
-      case 'swap-request':
-        changed = controls(actor, team, index) && Draft.requestSwap(state, team, index, to);
+      case 'swap':
+        changed = (actor === null || actor.team === team && actor.index === index) && Draft.swapHeroes(state, team, index, to);
         break;
-      case 'swap-accept':
-      case 'swap-decline': {
-        const proposal = state.swaps[team];
-        const accept = action === 'swap-accept';
-        changed = Boolean(proposal && (controls(actor, team, proposal.to) || !accept && controls(actor, team, proposal.from))
-          && Draft.settleSwap(state, team, accept));
-        break;
-      }
       case 'team-lock':
         changed = round === state.round && controls(actor, team, 0) && Draft.lockLineup(state, team);
         break;
       case 'match-change':
         changed = round === state.round && ['random', 'manual'].includes(mode) && Number.isInteger(index) &&
-          expected === state.picks[team][index] && controls(actor, team, index)
+          expected === state.picks[team][index] &&
+          (mode === 'random' ? actor === null || actor.team === team && actor.index === index : controls(actor, team, index))
           && Draft.matchChange(state, HEROES, team, index, mode, hero);
         break;
     }
@@ -733,22 +790,35 @@
     return true;
   }
   byId('matchup').addEventListener('click', event => {
-    const button = event.target.closest('[data-action="copy"]');
-    if (button) return copyResult(button);
+    const button = event.target.closest('[data-action]');
+    if (button?.dataset.action === 'copy') return copyResult(button);
+    if (button?.dataset.action === 'random-match' && !button.disabled && state.phase === 'final') {
+      const slot = randomMatchSlot();
+      if (!slot) return;
+      const expected = state.picks[slot.team][slot.index];
+      const change = { ...slot, mode: 'random', round: state.round, expected };
+      ask('确认随机换英雄？', `<p>当前英雄为${catalog.get(expected).name}。确认后将随机更换为同职责英雄。</p>`,
+        '确认', () => act('match-change', change), '取消');
+      return;
+    }
     const exchange = event.target.closest('[data-exchange]');
     if (exchange && !exchange.disabled) {
-      const action = exchange.dataset.exchange;
-      return act(action === 'lock' ? 'team-lock' : 'swap-' + action, { team: Number(exchange.dataset.team), round: state.round });
+      return act('team-lock', { team: Number(exchange.dataset.team), round: state.round });
     }
     const card = event.target.closest('[data-match-team]');
     if (!card || card.disabled) return;
     const team = Number(card.dataset.matchTeam);
     const index = Number(card.dataset.matchIndex);
     if (state.phase === 'exchange') {
+      if (roomDetails) {
+        const own = personalSeat();
+        if (own?.team === team && own.index !== index) act('swap', { team, index: own.index, to: index });
+        return;
+      }
       if (swapSource?.team === team) {
         const from = swapSource.index;
         swapSource = null;
-        if (from !== index) act('swap-request', { team, index: from, to: index });
+        if (from !== index) act('swap', { team, index: from, to: index });
       } else swapSource = { team, index };
       renderMatchup();
       return;
@@ -760,19 +830,15 @@
     byId('match-controls').scrollIntoView({ block: 'nearest' });
   });
   byId('match-controls').addEventListener('change', event => {
-    if (event.target.name === 'mode') {
-      matchMode = event.target.value;
-      matchHero = '';
-      renderMatchControls();
-    } else if (event.target.name === 'hero') matchHero = event.target.value;
+    if (event.target.name === 'hero') matchHero = event.target.value;
   });
   byId('match-controls').addEventListener('submit', event => {
     event.preventDefault();
-    if (!matchSlot || !canAct(matchSlot.team, matchSlot.index) || matchMode === 'manual' && !matchHero) return;
-    const hero = matchHero;
+    if (!matchSlot || !canAct(matchSlot.team, matchSlot.index) || !matchHero) return;
+    const change = { ...matchSlot, mode: 'manual', hero: matchHero, round: state.round,
+      expected: state.picks[matchSlot.team][matchSlot.index] };
     matchHero = '';
-    const expected = state.picks[matchSlot.team][matchSlot.index];
-    act('match-change', { ...matchSlot, mode: matchMode, hero, round: state.round, expected });
+    act('match-change', change);
   });
   for (const id of ['blue', 'red']) {
     byId(id).addEventListener('click', event => {
@@ -840,7 +906,7 @@
   function applySnapshot(snapshot) {
     if (snapshot?.version === appliedVersion) return;
     const next = snapshot?.state;
-    if (!next || ![5, 6].includes(next.size) || !['ban', 'pick', 'reroll', 'exchange', 'final'].includes(next.phase) ||
+    if (!next || ![5, 6].includes(next.size) || !['maps', 'ban', 'pick', 'reroll', 'exchange', 'final'].includes(next.phase) ||
         !['manual', 'random'].includes(next.pickMode) || !Number.isInteger(next.turn) || next.turn < 0 || next.turn > next.size * 2 ||
         !Array.isArray(next.teams) || next.teams.length !== 2 || !next.teams.every(Draft.knownTeam) ||
         !Array.isArray(next.bans) || next.bans.length > 4 || !next.bans.every(knownHero) ||
@@ -848,8 +914,9 @@
         !next.picks.every(picks => Array.isArray(picks) && picks.length <= next.size && picks.every(knownHero)) ||
         !Array.isArray(next.retired) || next.retired.length !== 2 || !next.retired.every(id => id === null || knownHero(id)) ||
         !Array.isArray(next.locked) || next.locked.length !== 2 || !next.locked.every(lock => typeof lock === 'boolean') ||
-        !Array.isArray(next.swaps) || next.swaps.length !== 2 ||
-        !next.swaps.every((swap, team) => swap === null || [swap.from, swap.to].every(index => Number.isInteger(index) && next.picks[team][index])) ||
+        !Array.isArray(next.maps) || ![0, 5].includes(next.maps.length) ||
+        !next.maps.every(entry => entry && Draft.mapTypes[entry.type]?.maps.includes(entry.map)) ||
+        next.phase === 'maps' && (!next.maps.length || !Number.isFinite(next.mapStarted)) ||
         next.lastChange && (!knownHero(next.lastChange.from) || !knownHero(next.lastChange.to) || ![0, 1].includes(next.lastChange.team))) return;
     appliedVersion = snapshot.version;
     const slot = snapshot.selectedSlot;
@@ -868,7 +935,7 @@
         .filter(([, key]) => typeof key === 'string' && /^[\w-]{87}$/.test(key))
     ));
     players = Object.fromEntries(Object.entries(snapshot.players ?? {}).filter(([key, name]) => /^[\w-]{87}$/.test(key) && validName(name)));
-    if (swapSource && (next.phase !== 'exchange' || next.locked[swapSource.team] || next.swaps[swapSource.team])) swapSource = null;
+    if (swapSource && (next.phase !== 'exchange' || next.locked[swapSource.team])) swapSource = null;
     if (matchSlot && next.phase !== 'final') matchSlot = null;
     if (matchSlot && matchHero && !Draft.matchCandidates(state, HEROES, matchSlot.team, matchSlot.index).some(hero => hero.id === matchHero)) matchHero = '';
     selectedHeroId = knownHero(snapshot.selectedHeroId) ? snapshot.selectedHeroId : null;
@@ -925,6 +992,7 @@
     if (!teams) return;
     members = teams.members;
     seatOwners = teams.owners;
+    Draft.drawMaps(state);
     save();
     renderOnline();
     render();
