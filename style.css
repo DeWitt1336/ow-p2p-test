@@ -239,6 +239,24 @@ dialog::backdrop{background:#07060dd5}
 .map-board li span{color:#d2c3dc;font-size:13px}
 .map-board li .map-game{color:var(--gold);font-weight:700}
 .map-board li strong{color:#f6effa;overflow-wrap:anywhere}
+.series-header,.next-map{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap}
+.series-header p,.next-map p{color:var(--muted);font-size:14px}
+.series-score{display:flex;align-items:center;gap:10px;padding:4px 12px;background:#11131e;border:1px solid #51445b;border-radius:5px;font-weight:800;font-variant-numeric:tabular-nums}
+.series-score span:not([aria-hidden]){display:flex;align-items:center;gap:8px}
+.series-score .blue-text{color:var(--blue)}
+.series-score .red-text{color:var(--red)}
+.series-score strong{font-size:24px;line-height:1.2}
+.map-board li .map-status{margin-top:3px;font-weight:700}
+.map-board li .map-status.blue-text{color:var(--blue)}
+.map-board li .map-status.red-text{color:var(--red)}
+.series-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.next-map{background:#242030;border:1px solid #67506a;border-radius:5px;margin:0 0 14px;padding:8px 12px}
+.next-map strong{color:var(--text)}
+.team-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.team-picker label,.score-picker{display:grid;gap:6px;color:var(--muted);font-size:14px}
+.team-picker select,.score-picker select{width:100%;padding:8px;background:#191824;border:1px solid #51445b;border-radius:5px;color:var(--text);font:inherit}
+.strong-team-settings{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;color:var(--gold);font-size:14px}
+.strong-team-badge{display:inline-block;margin-top:5px;padding:1px 6px;border:1px solid #8f7048;border-radius:4px;background:#312437;color:#ffe1ad;font-size:12px;font-weight:750;white-space:nowrap}
 @media(max-width:650px){.phases{grid-template-columns:repeat(3,minmax(0,1fr))}.map-board ol{grid-template-columns:repeat(3,minmax(0,1fr))}}
 
 .map-attack{font-size:12px;font-weight:750}
@@ -288,3 +306,8 @@ body:has(.matchup-live:not([hidden])) .map-board{margin-top:22px}
   .match-own-actions{border:0;padding-left:0}
   .matchup-live .matchup-roster,.matchup-live[data-size="6"] .matchup-roster{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
+
+.music-controls,.music-volume{display:flex;align-items:center;gap:6px}
+.music-volume input{width:clamp(52px,8vw,106px);margin:0;accent-color:var(--gold)}
+.music-volume output{min-width:34px;text-align:right;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+@media(max-width:540px){.top-controls{justify-content:flex-end;flex-wrap:wrap}}

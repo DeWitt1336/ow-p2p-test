@@ -7,21 +7,24 @@
 <meta name="description" content="守望先锋同屏 BP，支持随机抽取和自选，以及 5v5 和 6v6。">
 <title>乱斗选秀 · 守望先锋 BP</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='8' fill='%2314131e'/%3E%3Cpath d='M20 5 35 20 20 35 5 20Z M20 12 28 20 20 28 12 20Z' fill='%23dfbc7e' fill-rule='evenodd'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=matchup">
+<link rel="stylesheet" href="style.css?v=strong-team">
 <script defer src="heroes.js"></script>
-<script defer src="draft.js?v=matchup"></script>
+<script defer src="draft.js?v=strong-team"></script>
 <script defer src="online.js"></script>
-<script defer src="app.js?v=matchup"></script>
+<script defer src="app.js?v=strong-team"></script>
 </head>
 <body>
 <header class="topbar">
   <div class="shell top-inner">
     <div class="brand"><span class="brand-mark" aria-hidden="true">◈</span><div><strong>乱斗选秀</strong><small>OVERWATCH DRAFT</small></div></div>
     <div class="top-controls">
-      <button type="button" id="music" class="quiet" aria-pressed="false"><span aria-hidden="true">♫</span> <span id="music-text">音乐</span></button>
+      <div class="music-controls">
+        <button type="button" id="music" class="quiet" aria-pressed="false"><span aria-hidden="true">♫</span> <span id="music-text">音乐</span></button>
+        <label class="music-volume"><span class="sr-only">音乐音量</span><input id="music-volume" type="range" min="0" max="100" value="45"><output id="music-volume-value" for="music-volume" aria-hidden="true">45%</output></label>
+      </div>
       <button type="button" id="rules" class="quiet"><span aria-hidden="true">ⓘ</span> 规则</button>
       <button type="button" id="online" class="quiet online-button">联机</button>
-      <button type="button" id="new" class="quiet new"><span aria-hidden="true">↻</span> 新一局</button>
+      <button type="button" id="new" class="quiet new"><span aria-hidden="true">↻</span> 新系列赛</button>
     </div>
   </div>
 </header>
@@ -34,11 +37,11 @@
     </div><div id="modes" class="segments" aria-label="对局人数">
       <button type="button" data-size="5" aria-pressed="true">5v5</button>
       <button type="button" data-size="6" aria-pressed="false">6v6</button>
-    </div><button type="button" id="shuffle" class="quiet shuffle"><span aria-hidden="true">⇄</span> 换战队</button></div>
+    </div><button type="button" id="shuffle" class="quiet shuffle" aria-label="选择战队">选择战队</button></div>
   </section>
   <aside id="online-notice" class="online-notice" aria-live="polite" hidden></aside>
   <section id="lobby-roster" class="lobby-roster" aria-label="候场玩家" hidden></section>
-  <section id="map-board" class="map-board" aria-label="BO5 地图顺序" hidden></section>
+  <section id="map-board" class="map-board" aria-label="BO5 赛程" hidden></section>
   <nav id="phases" class="phases" aria-label="当前阶段"></nav>
   <div id="draft-arena" class="arena">
     <section id="blue" class="team blue" aria-label="蓝队阵容"></section>
@@ -81,7 +84,7 @@
     <p>把房间链接发到群里。对局期间请保持房主页开着。</p>
     <div class="online-line"><input id="shared-room-link" aria-label="房间邀请链接" readonly><button type="button" class="quiet" id="copy-room-link">复制房间链接</button></div>
     <div id="invite-seats" class="invite-seats"></div>
-    <button type="button" class="primary" id="room-start">随机分队并开始 BP</button>
+    <button type="button" class="primary" id="room-start">随机分队</button>
   </div>
   <form id="online-profile" hidden>
     <label for="player-name">你的游戏 ID</label><input id="player-name" class="online-name" maxlength="24" required placeholder="例如 DeWitt#1336">

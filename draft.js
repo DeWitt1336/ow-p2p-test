@@ -10,7 +10,7 @@ const Draft = (() => {
     ? ['tank', 'tank', 'damage', 'damage', 'support', 'support']
     : ['tank', 'damage', 'damage', 'support', 'support'];
   const banLimit = 4;
-  const firstPickCount = 6;
+  const firstPickCount = 4;
   const mapTypes = [
     { name: '控制', maps: ['漓江塔', '伊利奥斯', '尼泊尔', '绿洲城', '釜山', '南极半岛', '萨摩亚'] },
     { name: '运载目标', attackSide: true, maps: ['多拉多', '66号公路', '监测站：直布罗陀', '渣客镇', '里阿尔托', '哈瓦那', '皇家赛道', '香巴里寺院'] },
@@ -20,7 +20,9 @@ const Draft = (() => {
   ];
   const mapBeat = 1450;
   const choose = items => items[Math.floor(Math.random() * items.length)];
+  const manualFor = (state, team) => state.pickMode === 'manual' && state.strongTeam !== team;
   const banWaveLimit = state => state.turn >= firstPickCount ? banLimit : 2;
+  const newRound = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 
   function shuffle(items) {
     const result = items.slice();
@@ -31,7 +33,7 @@ const Draft = (() => {
     return result;
   }
 
-  function drawMaps(state) {
+  function drawMaps(state, animate = true) {
     const attackingTeams = shuffle([0, 1]);
     state.maps = shuffle(mapTypes.map((_, index) => index))
       .map(type => ({
@@ -39,7 +41,7 @@ const Draft = (() => {
         ...(mapTypes[type].attackSide ? { attack: attackingTeams.shift() } : {})
       }));
     state.mapStarted = Date.now();
-    state.phase = 'maps';
+    if (animate) state.phase = 'maps';
   }
 
   function create(size, previous = [], pickMode = 'random') {
@@ -47,9 +49,9 @@ const Draft = (() => {
     const red = choose(TEAMS.filter(team => team !== blue && team[0] !== previous[1]?.[0]));
     return {
       size, teams: [blue, red], phase: 'ban', bans: [], picks: [[], []],
-      retired: [null, null], turn: 0, pickMode,
+      retired: [null, null], turn: 0, pickMode, strongTeam: null,
       locked: [false, false], lastChange: null, maps: [], mapStarted: null,
-      round: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
+      mapIndex: 0, mapResults: [], round: newRound()
     };
   }
 
@@ -73,7 +75,8 @@ const Draft = (() => {
 
   function candidates(state, catalog, team, index) {
     const unavailable = new Set([...state.bans, ...state.picks[team], state.retired[team]]);
-    return catalog.filter(hero => hero.role === roles(state.size)[index] && !unavailable.has(hero.id));
+    const role = roles(state.size)[index];
+    return catalog.filter(hero => (manualFor(state, team) || hero.role === role) && !unavailable.has(hero.id));
   }
 
   function pick(state, catalog, hero) {
@@ -99,6 +102,35 @@ const Draft = (() => {
     return Array.isArray(team) && TEAMS.some(([short, name]) => team[0] === short && team[1] === name);
   }
 
+  function mapWins(state) {
+    return [0, 1].map(team => state.mapResults.filter(result => result === team).length);
+  }
+
+  function seriesFinished(state) {
+    return state.mapResults.length > 0 && (mapWins(state).includes(3) || state.mapResults.length === state.maps.length);
+  }
+
+  function mapScored(state) {
+    return state.mapIndex < state.mapResults.length;
+  }
+
+  function scoreMap(state, result) {
+    if (state.phase !== 'final' || !state.maps[state.mapIndex] || ![-1, 0, 1].includes(result)) return false;
+    state.mapResults[state.mapIndex] = result;
+    return true;
+  }
+
+  function advanceMap(state, redoBP) {
+    if (state.phase !== 'final' || !mapScored(state) || seriesFinished(state) || !state.maps[state.mapIndex + 1]) return false;
+    state.mapIndex++;
+    state.round = newRound();
+    state.lastChange = null;
+    if (redoBP) {
+      Object.assign(state, { phase: 'ban', bans: [], picks: [[], []], retired: [null, null], turn: 0, locked: [false, false] });
+    }
+    return true;
+  }
+
   function beginExchange(state) {
     if (state.phase !== 'reroll') return false;
     state.phase = 'exchange';
@@ -107,7 +139,7 @@ const Draft = (() => {
 
   function swapHeroes(state, team, from, to) {
     const lineup = state.picks[team];
-    if (state.phase !== 'exchange' || state.locked[team] || from === to ||
+    if (state.phase !== 'exchange' || state.strongTeam === team || state.locked[team] || from === to ||
         !Number.isInteger(from) || !Number.isInteger(to) || !lineup?.[from] || !lineup[to]) return false;
     [lineup[from], lineup[to]] = [lineup[to], lineup[from]];
     return true;
@@ -120,15 +152,16 @@ const Draft = (() => {
     return true;
   }
 
-  function matchCandidates(state, catalog, team, index) {
-    if (state.phase !== 'final') return [];
+  function matchCandidates(state, catalog, team, index, mode = 'random') {
+    if (state.phase !== 'final' || mapScored(state) || mode === 'manual' && state.strongTeam === team) return [];
     const role = catalog.find(hero => hero.id === state.picks[team]?.[index])?.role;
+    if (!role) return [];
     const unavailable = new Set([...state.bans, ...state.picks[team], state.retired[team]]);
-    return catalog.filter(hero => hero.role === role && !unavailable.has(hero.id));
+    return catalog.filter(hero => (mode === 'manual' || hero.role === role) && !unavailable.has(hero.id));
   }
 
   function matchChange(state, catalog, team, index, mode, id) {
-    const pool = matchCandidates(state, catalog, team, index);
+    const pool = matchCandidates(state, catalog, team, index, mode);
     const hero = mode === 'random' ? choose(pool) : pool.find(option => option.id === id);
     if (!hero) return false;
     const from = state.picks[team][index];
@@ -148,8 +181,9 @@ const Draft = (() => {
     };
   }
 
-  return { create, roles, banLimit, firstPickCount, banWaveLimit, canBanHero, choose, ban, target, candidates, pick, reroll,
-    knownTeam, beginExchange, swapHeroes, lockLineup, matchCandidates, matchChange, randomTeams, drawMaps, mapTypes, mapBeat };
+  return { create, roles, manualFor, banLimit, firstPickCount, banWaveLimit, canBanHero, choose, ban, target, candidates, pick, reroll,
+    teams: TEAMS, knownTeam, beginExchange, swapHeroes, lockLineup, matchCandidates, matchChange, randomTeams,
+    drawMaps, mapTypes, mapBeat, mapWins, mapScored, seriesFinished, scoreMap, advanceMap };
 })();
 
 if (typeof module !== 'undefined') module.exports = Draft;
