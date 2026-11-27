@@ -1,51 +1,146 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>P2P 双人联机测试 v2</title><script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
-<style>
-:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#10141c;color:#edf1f7;font:16px system-ui,"Microsoft YaHei",sans-serif}
-main{max-width:760px;margin:35px auto;padding:22px}.muted{color:#aab4c3;font-size:14px}.panel{background:#1a2230;border:1px solid #354153;border-radius:12px;padding:18px;margin:15px 0}
-button,input{font:inherit;border-radius:8px;padding:11px 13px;border:1px solid #46556b;background:#111925;color:#fff}button{cursor:pointer;background:#b99a5a;color:#151515;border:0;font-weight:700}button:disabled{opacity:.4}
-input{width:100%;margin:8px 0}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
-#status{font-weight:700;color:#e5bd69}.id{font-size:20px;word-break:break-all;color:#f3d99c}
-#log{height:260px;overflow:auto;background:#0d121a;border-radius:8px;padding:12px;font-size:14px;white-space:pre-wrap}.msg{margin:5px 0}.mine{color:#9dc9ff}.theirs{color:#a7e2b4}.sys{color:#aab4c3}.err{color:#ff9b9b}
-</style></head><body><main>
-<h1>P2P 双人联机测试 v2</h1><div class="muted">增加 TURN 中继候选和详细错误日志，用于排查跨网络连接失败。</div>
-<div class="panel">连接状态：<span id="status">尚未连接</span><p class="muted" id="detail">创建或加入房间。请双方都刷新到这个新版网页。</p></div>
-<div class="panel"><h3>创建房间（房主）</h3><button id="create">创建房间</button><div id="roomArea" hidden><p class="muted">把房间号发给朋友：</p><div class="id" id="roomId"></div><button id="copy">复制房间号</button></div></div>
-<div class="panel"><h3>加入房间（朋友）</h3><input id="joinId" placeholder="输入房间号"><button id="join">加入房间</button></div>
-<div class="panel"><h3>连接日志</h3><div id="log">系统：等待操作…</div><div class="row" style="margin-top:10px"><input id="message" placeholder="输入测试消息" disabled><button id="send" disabled>发送</button></div><p><button id="disconnect" style="background:#596579;color:white">重置 / 断开</button></p></div>
-<p class="muted">v2 会尝试 STUN 和 PeerJS 提供的 TURN 候选。若仍失败，日志中的错误类型可帮助判断是否需要更换 TURN 服务或放弃纯 P2P。</p>
-</main><script>
-const $=id=>document.getElementById(id);let peer=null,conn=null;
-const rtcConfig={iceServers:[
- {urls:"stun:stun.l.google.com:19302"},
- {urls:"turn:eu-0.turn.peerjs.com:3478",username:"peerjs",credential:"peerjsp"},
- {urls:"turn:us-0.turn.peerjs.com:3478",username:"peerjs",credential:"peerjsp"}
-],sdpSemantics:"unified-plan"};
-function status(s,d){$("status").textContent=s;$("detail").textContent=d}
-function log(s,k="sys"){let e=document.createElement("div");e.className="msg "+k;e.textContent=new Date().toLocaleTimeString()+" "+s;$("log").appendChild(e);$("log").scrollTop=$("log").scrollHeight}
-function controls(ok){$("message").disabled=!ok;$("send").disabled=!ok}
-function reset(){try{if(conn)conn.close()}catch(e){}try{if(peer)peer.destroy()}catch(e){}peer=null;conn=null;controls(false)}
-function bind(c){
- conn=c;log("收到/发起数据连接，等待 WebRTC 通道打开。");
- c.on("open",()=>{status("已连接","P2P 数据通道已建立，可以互发消息。");log("数据通道 OPEN，连接成功。");controls(true)});
- c.on("data",d=>log("对方："+String(d),"theirs"));
- c.on("close",()=>{status("连接已关闭","数据通道关闭。");log("数据连接 close。","err");controls(false)});
- c.on("error",e=>{status("数据连接错误",e.type+"："+e.message);log("DataConnection error "+e.type+"："+e.message,"err")});
- c.on("iceStateChanged",s=>{log("ICE 状态："+s);if(s==="failed")status("ICE 连接失败","双方未能建立网络通道；需要检查 TURN 或网络限制。")});
-}
-function makePeer(){return new Peer({debug:3,config:rtcConfig})}
-$("create").onclick=()=>{reset();$("roomArea").hidden=true;status("正在创建房间…","连接 PeerJS 信令服务器。");peer=makePeer();
- peer.on("open",id=>{$("roomId").textContent=id;$("roomArea").hidden=false;status("房间已创建，等待加入","把房间号发给朋友。");log("房间创建成功，ID："+id)});
- peer.on("connection",c=>{if(conn){log("已有数据连接，忽略新连接。","err");c.close();return}log("收到朋友的连接请求。");bind(c)});
- peer.on("error",e=>{status("PeerJS 错误",e.type+"："+e.message);log("Peer error "+e.type+"："+e.message,"err")});
-};
-$("join").onclick=()=>{let id=$("joinId").value.trim();if(!id){alert("请输入房间号");return}reset();status("正在加入…","连接房主并协商 WebRTC。");peer=makePeer();
- peer.on("open",()=>{log("本机 Peer 已连接信令服务，正在呼叫房主。");bind(peer.connect(id,{reliable:true}))});
- peer.on("error",e=>{status("PeerJS 错误",e.type+"："+e.message);log("Peer error "+e.type+"："+e.message,"err")});
-};
-function send(){let v=$("message").value.trim();if(!v||!conn||!conn.open)return;conn.send(v);log("我："+v,"mine");$("message").value=""}
-$("send").onclick=send;$("message").onkeydown=e=>{if(e.key==="Enter")send()};
-$("disconnect").onclick=()=>{reset();status("已重置","可以重新创建房间或加入。");log("已手动重置。")};
-$("copy").onclick=async()=>{try{await navigator.clipboard.writeText($("roomId").textContent);log("房间号已复制。")}catch(e){log("复制失败，请手动复制。","err")}};
-</script></body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>守望先锋 BP 联机测试</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: #101722; color: #eef3fb; padding: 28px 16px; }
+    main { max-width: 760px; margin: 0 auto; }
+    h1 { margin: 0 0 8px; font-size: 28px; }
+    .sub { color: #aebbd0; margin: 0 0 22px; }
+    section { background: #1a2636; border: 1px solid #34465e; border-radius: 14px; padding: 18px; margin: 14px 0; }
+    label { display: block; font-weight: 650; margin-bottom: 8px; }
+    input, button { font: inherit; border-radius: 9px; padding: 11px 13px; }
+    input { width: 100%; background: #0e1723; color: white; border: 1px solid #536780; }
+    button { border: 0; background: #d0ad62; color: #151a22; font-weight: 750; cursor: pointer; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    .controls { display: grid; grid-template-columns: 1fr auto auto; gap: 9px; align-items: end; }
+    .status { color: #f1c66f; font-weight: 700; }
+    #log { height: 310px; overflow: auto; white-space: pre-wrap; background: #0c121b; border-radius: 10px; padding: 13px; line-height: 1.55; }
+    .send { display: grid; grid-template-columns: 1fr auto; gap: 9px; margin-top: 12px; }
+    .hint { color: #aebbd0; font-size: 13px; line-height: 1.6; }
+    @media (max-width: 560px) { .controls { grid-template-columns: 1fr 1fr; } .controls input { grid-column: 1 / -1; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>守望先锋 BP 联机测试</h1>
+  <p class="sub">Cloudflare Durable Objects + WebSocket · 最多 12 人</p>
+
+  <section>
+    <div class="controls">
+      <div>
+        <label for="room">房间号</label>
+        <input id="room" maxlength="64" value="test123" placeholder="输入相同房间号">
+      </div>
+      <button id="join">加入房间</button>
+      <button id="leave" disabled>断开连接</button>
+    </div>
+    <p>连接状态：<span id="status" class="status">未连接</span></p>
+    <p class="hint">把同一个房间号发给朋友。双方都打开这个网页并加入相同房间号，即可互相发送测试消息。</p>
+  </section>
+
+  <section>
+    <label>连接日志</label>
+    <div id="log" aria-live="polite">等待连接……</div>
+    <div class="send">
+      <input id="message" placeholder="输入测试消息，按 Enter 发送" disabled>
+      <button id="send" disabled>发送</button>
+    </div>
+  </section>
+</main>
+<script>
+(() => {
+  const SERVER = "wss://ow-bp-server.caijunyan123.workers.dev";
+  const $ = id => document.getElementById(id);
+  let socket = null;
+  let nickname = "玩家-" + Math.random().toString(36).slice(2, 6);
+
+  function log(text) {
+    const box = $("log");
+    const stamp = new Date().toLocaleTimeString();
+    box.textContent += `\n[${stamp}] ${text}`;
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function setConnected(connected, statusText) {
+    $("status").textContent = statusText;
+    $("join").disabled = connected;
+    $("leave").disabled = !connected;
+    $("message").disabled = !connected;
+    $("send").disabled = !connected;
+    $("room").disabled = connected;
+  }
+
+  function disconnect() {
+    if (socket) {
+      const old = socket;
+      socket = null;
+      old.close();
+    }
+    setConnected(false, "未连接");
+  }
+
+  $("join").addEventListener("click", () => {
+    const room = $("room").value.trim();
+    if (!room || !/^[a-zA-Z0-9_-]{1,64}$/.test(room)) {
+      log("房间号只能包含英文字母、数字、下划线和短横线，长度 1–64。");
+      return;
+    }
+
+    $("log").textContent = "正在连接……";
+    setConnected(false, "正在连接");
+    const ws = new WebSocket(`${SERVER}/room/${encodeURIComponent(room)}`);
+    socket = ws;
+
+    ws.addEventListener("open", () => {
+      if (socket !== ws) return;
+      setConnected(true, "已连接 · 房间 " + room);
+      log("WebSocket 已连接，昵称：" + nickname);
+    });
+
+    ws.addEventListener("message", event => {
+      let data;
+      try { data = JSON.parse(event.data); }
+      catch { log("收到非 JSON 消息：" + event.data); return; }
+
+      if (data.type === "system") log("系统：" + data.message);
+      else if (data.type === "message") log((data.sender || "玩家") + "：" + data.message);
+      else log("收到消息：" + JSON.stringify(data));
+    });
+
+    ws.addEventListener("error", () => {
+      log("连接发生错误。请检查服务器部署状态及网络是否允许 WebSocket。");
+    });
+
+    ws.addEventListener("close", event => {
+      if (socket !== ws) return;
+      socket = null;
+      setConnected(false, "连接已断开");
+      log(`连接关闭（代码 ${event.code}）`);
+    });
+  });
+
+  function sendMessage() {
+    const text = $("message").value.trim();
+    if (!text || !socket || socket.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({
+      type: "message",
+      sender: nickname,
+      message: text
+    }));
+    $("message").value = "";
+  }
+
+  $("send").addEventListener("click", sendMessage);
+  $("message").addEventListener("keydown", event => {
+    if (event.key === "Enter") sendMessage();
+  });
+  $("leave").addEventListener("click", disconnect);
+})();
+</script>
+</body>
+</html>
