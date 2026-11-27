@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>P2P 联机测试</title>
+<script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#10141c;color:#edf1f7;font:16px system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:720px;margin:40px auto;padding:24px}h1{font-size:26px;margin:0 0 8px}.muted{color:#aab4c3;font-size:14px}.panel{background:#1a2230;border:1px solid #354153;border-radius:12px;padding:18px;margin:16px 0}
+button,input{font:inherit;border-radius:8px;padding:11px 13px;border:1px solid #46556b;background:#111925;color:#fff}
+button{cursor:pointer;background:#b99a5a;color:#151515;border:0;font-weight:700}button:disabled{opacity:.4;cursor:not-allowed}
+input{width:100%;margin:8px 0} .row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+#status{font-weight:700;color:#e5bd69}.id{font-size:24px;letter-spacing:2px;word-break:break-all;color:#f3d99c}
+#log{height:220px;overflow:auto;background:#0d121a;border-radius:8px;padding:12px;font-size:14px;white-space:pre-wrap}
+.msg{margin:5px 0}.mine{color:#9dc9ff}.theirs{color:#a7e2b4}.sys{color:#aab4c3}
+small{color:#9eabba}a{color:#9dc9ff}
+</style>
+</head>
+<body><main>
+<h1>P2P 双人联机测试</h1>
+<div class="muted">GitHub Pages + PeerJS · 测试双方浏览器能否建立点对点连接</div>
+<div class="panel">
+  <div>连接状态：<span id="status">尚未连接</span></div>
+  <p class="muted" id="detail">选择创建房间或加入房间。双方都需要打开这个网页。</p>
+</div>
+<div class="panel">
+  <h3>你是房主</h3>
+  <button id="create">创建房间</button>
+  <div id="roomArea" hidden>
+    <p class="muted">把下面的房间号发给朋友：</p>
+    <div class="id" id="roomId">—</div>
+    <button id="copy">复制房间号</button>
+  </div>
+</div>
+<div class="panel">
+  <h3>你是加入者</h3>
+  <input id="joinId" placeholder="输入朋友发来的房间号">
+  <button id="join">加入房间</button>
+</div>
+<div class="panel">
+  <h3>连接测试</h3>
+  <div id="log" aria-live="polite">系统：等待连接…</div>
+  <div class="row" style="margin-top:10px">
+    <input id="message" placeholder="输入测试消息" disabled>
+    <button id="send" disabled>发送</button>
+  </div>
+  <p><button id="disconnect" style="background:#596579;color:white" disabled>断开连接</button></p>
+</div>
+<p class="muted">提示：首次连接需要访问 PeerJS 信令服务。若连接失败，可能是网络限制、浏览器插件或运营商 NAT 导致；这次测试用于判断你们当前网络是否适合 P2P。</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let peer=null, conn=null, role=null;
+function status(s,d){$('status').textContent=s;$('detail').textContent=d}
+function log(s,kind='sys'){const el=document.createElement('div');el.className='msg '+kind;el.textContent=s;$('log').appendChild(el);$('log').scrollTop=$('log').scrollHeight}
+function setConnected(ok){$('message').disabled=!ok;$('send').disabled=!ok;$('disconnect').disabled=!peer&&!conn}
+function cleanup(){try{if(conn)conn.close()}catch(e){}try{if(peer)peer.destroy()}catch(e){}conn=null;peer=null;role=null;setConnected(false)}
+function setupConn(c){
+ conn=c;
+ c.on('open',()=>{status('已连接','P2P 数据通道已建立，可以互相发送消息。');log('系统：P2P 连接成功。');setConnected(true)});
+ c.on('data',data=>log('对方：'+String(data),'theirs'));
+ c.on('close',()=>{status('连接已断开','对方关闭了连接或网络中断。');log('系统：数据连接已关闭。');setConnected(false)});
+ c.on('error',e=>{log('连接错误：'+e.message);status('连接异常',e.message)});
+}
+$('create').onclick=()=>{
+ cleanup();$('roomArea').hidden=true;
+ status('正在创建房间…','正在连接 PeerJS 信令服务。');
+ try{
+  peer=new Peer(undefined,{debug:1});
+  peer.on('open',id=>{$('roomId').textContent=id;$('roomArea').hidden=false;role='host';status('房间已创建，等待朋友加入','把房间号发给朋友，让对方在“加入房间”处输入。');log('系统：房间已创建，房间号 '+id)});
+  peer.on('connection',c=>{if(conn){c.on('open',()=>c.close());log('系统：已有连接，拒绝额外连接。');return}setupConn(c);log('系统：有人正在连接…')});
+  peer.on('error',e=>{status('创建失败',e.type+'：'+e.message);log('系统错误：'+e.type+' '+e.message)});
+ }catch(e){status('创建失败',e.message);log(e.message)}
+};
+$('join').onclick=()=>{
+ const id=$('joinId').value.trim();if(!id){alert('请先输入房间号');return}
+ cleanup();status('正在加入…','正在连接房主。');
+ try{peer=new Peer(undefined,{debug:1});peer.on('open',()=>{role='guest';setupConn(peer.connect(id,{reliable:true}));log('系统：已发起加入请求。')});peer.on('error',e=>{status('加入失败',e.type+'：'+e.message);log('系统错误：'+e.type+' '+e.message)})}
+ catch(e){status('加入失败',e.message);log(e.message)}
+};
+function send(){const v=$('message').value.trim();if(!v||!conn||!conn.open)return;conn.send(v);log('我：'+v,'mine');$('message').value=''}
+$('send').onclick=send;$('message').onkeydown=e=>{if(e.key==='Enter')send()};
+$('disconnect').onclick=()=>{cleanup();status('已主动断开','可以重新创建房间或加入新的房间。');log('系统：你已断开连接。')};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('roomId').textContent);log('系统：房间号已复制。')}catch(e){log('系统：复制失败，请手动复制房间号。')}};
+</script></body></html>
