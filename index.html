@@ -48,6 +48,7 @@
     <section id="red" class="team red" aria-label="红队阵容"></section>
   </div>
   <section id="matchup" class="matchup" aria-labelledby="matchup-title" hidden></section>
+  <section id="match-controls" class="pool" aria-labelledby="match-controls-title" hidden></section>
   <section id="pool-section" class="pool" aria-labelledby="pool-title">
     <div class="pool-head">
       <div><h2 id="pool-title">英雄池</h2><p id="pool-note">双方全局禁用 · 可跨职责选择</p></div>
@@ -69,18 +70,22 @@
   <div class="dialog-head"><h2>联机房间</h2><button type="button" id="online-close" class="quiet" aria-label="关闭">×</button></div>
   <p id="online-status" role="status"></p>
   <div id="online-entry">
-    <p>房主担任蓝队队长。每个位置有独立邀请，队员轮到自己时操作。</p>
+    <p>所有人用同一个链接进房。房主点开始时，再随机分队。</p>
     <label for="host-name">你的游戏 ID</label>
     <input id="host-name" class="online-name" maxlength="24" placeholder="例如 DeWitt#1336">
     <button id="online-create" class="primary" type="button">创建房间</button>
     <form id="online-join"><label for="online-link">或粘贴邀请链接</label><div class="online-line"><input id="online-link" type="url" required placeholder="https://…"><button class="quiet" type="submit">加入</button></div></form>
   </div>
   <div id="online-invites" hidden>
-    <p>按位置把链接发给队员，每条链接给一人。对局期间请保持房主页开着。</p>
+    <p>把房间链接发到群里。对局期间请保持房主页开着。</p>
+    <div class="online-line"><input id="shared-room-link" aria-label="房间邀请链接" readonly><button type="button" class="quiet" id="copy-room-link">复制房间链接</button></div>
     <div id="invite-seats" class="invite-seats"></div>
-    <button type="button" class="quiet" data-copy-seat="viewer">复制观战链接</button>
+    <button type="button" class="primary" id="room-start">随机分队并开始 BP</button>
   </div>
-  <form id="online-profile" hidden><label for="player-name">你的游戏 ID</label><div class="online-line"><input id="player-name" maxlength="24" required placeholder="例如 DeWitt#1336"><button type="submit" class="primary">确认身份</button></div></form>
+  <form id="online-profile" hidden>
+    <label for="player-name">你的游戏 ID</label><input id="player-name" class="online-name" maxlength="24" required placeholder="例如 DeWitt#1336">
+    <div class="online-line"><button type="submit" id="join-as-player" class="primary">加入随机分队</button><button type="submit" class="quiet" value="viewer">仅观战</button></div>
+  </form>
   <div id="online-session" hidden><button type="button" id="online-leave" class="quiet">退出联机</button></div>
 </dialog>
 <script nomodule>document.getElementById('stage-content').textContent='请用新版浏览器打开此页面。';</script>

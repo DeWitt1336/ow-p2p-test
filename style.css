@@ -210,3 +210,21 @@ dialog::backdrop{background:#07060dd5}
 .slot-identity{min-width:0;display:grid}
 .slot-identity small,.matchup-card-info small{color:#ccc0d1;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .matchup-card-info small{font-size:12px;white-space:normal;overflow-wrap:anywhere;line-height:1.3;display:block;margin-top:3px}
+
+.phases{grid-template-columns:repeat(4,1fr)}
+.matchup-pick{display:flex;flex-direction:column;height:100%;width:100%;background:none;border:0;padding:0;text-align:center;color:inherit}
+.matchup-pick .matchup-card-info{width:100%}
+.matchup-pick:hover:not(:disabled),.matchup-pick[aria-pressed=true],.matchup-pick.swap-marked{box-shadow:inset 0 0 0 2px var(--team-color);background:#ffffff1e}
+.matchup-pick.matchup-changed{animation:match-fresh .75s ease-out}
+.exchange-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;border-top:1px solid #7460806b;margin-top:11px;padding-top:8px}
+.exchange-actions p{color:#f4d8a1;font-size:14px;margin:0 auto 0 0}
+.exchange-actions button:disabled{opacity:.42}
+.match-change-form{display:flex;gap:9px;align-items:end;flex-wrap:wrap;margin:12px 0 4px}
+.match-change-form label{display:grid;gap:4px;font-size:14px;color:#e4d9e9}
+.match-change-form select{font:inherit;color:#f8eef7;background:#15141f;padding:8px 10px;border:1px solid #5f5266;border-radius:5px}
+.match-change-note{font-size:14px;margin:10px 0 0;color:#f2d6aa}
+@keyframes match-fresh{from{background:#e2bc7b80}to{background:transparent}}
+@media(prefers-reduced-motion:reduce){.matchup-pick.matchup-changed{animation:none}}
+.lobby-player{display:flex;align-items:center;justify-content:space-between;min-width:0;gap:6px;padding:3px 5px;border:1px solid #43384c;border-radius:4px}
+.lobby-player span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.lobby-player button{padding:3px 6px}

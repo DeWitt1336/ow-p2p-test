@@ -16,7 +16,8 @@
     try {
       const saved = JSON.parse(sessionStorage.getItem(storageKey));
       if (saved && [5, 6].includes(saved.size)) {
-        return { ...saved, pickMode: saved.pickMode === 'manual' ? 'manual' : 'random' };
+        return { swaps: [null, null], locked: [false, false], lastChange: null, round: Date.now().toString(36),
+          ...saved, pickMode: saved.pickMode === 'manual' ? 'manual' : 'random' };
       }
     } catch {}
     return Draft.create(5);
@@ -40,7 +41,12 @@
   let landed = null;
   let appliedVersion = null;
   let members = [{}, {}];
-  const captain = { team: 0, index: 0 };
+  let seatOwners = [{}, {}];
+  let players = {};
+  let swapSource = null;
+  let matchSlot = null;
+  let matchMode = 'random';
+  let matchHero = '';
   const idPattern = /^[\p{L}\p{N}_.# -]{1,24}$/u;
   const validName = name => typeof name === 'string' && idPattern.test(name) && name === name.trim();
   const manual = () => state.pickMode === 'manual';
@@ -51,20 +57,29 @@
 
   function save() {
     if (roomDetails) {
-      if (roomDetails.role === 'host') OnlineDraft.rememberHost({ ...roomDetails, state, members });
+      if (roomDetails.role === 'host') OnlineDraft.rememberHost({ ...roomDetails, state, members, seatOwners, players });
       return;
     }
     try { sessionStorage.setItem(storageKey, JSON.stringify(state)); } catch {}
   }
 
   const canManage = () => !roomDetails || roomDetails.role === 'host' && room?.ready();
-  const parseSeat = seat => {
-    const [team, index] = seat.split('-').map(Number);
-    return { team, index };
-  };
   const activeIndex = () => canBan() ? Math.floor(state.bans.length / 2) : selectionTarget()?.index;
-  const controls = (actor, team, index) => actor === null || actor.team === team && (actor.index === 0 || actor.index === index);
-  const personalSeat = () => roomDetails?.role === 'host' ? captain : roomDetails?.seat ? parseSeat(roomDetails.seat) : null;
+  const controls = (actor, team, index) => actor === null || actor.team === team && (actor.index === 0 || actor.index === index) ||
+    actor.admin && [0, 1].includes(team) && !seatName(team, 0);
+  function seatFor(key) {
+    if (!key) return null;
+    for (const team of [0, 1]) {
+      const index = Object.keys(seatOwners[team]).find(slot => seatOwners[team][slot] === key);
+      if (index !== undefined) return { team, index: Number(index) };
+    }
+    return null;
+  }
+  function personalSeat() {
+    const seat = seatFor(room?.key);
+    return seat ? { ...seat, admin: roomDetails?.role === 'host' } : null;
+  }
+  const roomAssigned = () => Object.keys(seatOwners[0]).length > 0;
   const seatName = (team, index) => members[team]?.[index];
   const seatIdentity = (team, index) => seatName(team, index) ? `${state.teams[team][0]} · ${seatName(team, index)}` : '';
   const canAct = (team, index = activeIndex()) => {
@@ -74,7 +89,7 @@
   };
 
   function syncRoom() {
-    room?.publish({ state, members, selectedHeroId, selectedSlot, latest: latest && { ...latest, hero: latest.hero.id }, motion, landed });
+    room?.publish({ state, members, seatOwners, players, selectedHeroId, selectedSlot, latest: latest && { ...latest, hero: latest.hero.id }, motion, landed });
   }
 
   function portrait(hero, extra = '') {
@@ -129,17 +144,18 @@
   }
 
   function renderPhases() {
-    let active = ['ban', 'pick', 'reroll', 'final'].indexOf(state.phase);
-    const counts = [`${state.bans.length}/4`, `${state.turn}/${state.size * 2}`, state.phase === 'final' ? '已锁定' : ''];
-    byId('phases').innerHTML = ['禁用', manual() ? '自选英雄' : '随机抽取', '阵容确认'].map((label, index) => {
-      const current = index === Math.min(2, active);
+    const active = ['ban', 'pick', 'reroll', 'exchange', 'final'].indexOf(state.phase);
+    const counts = [`${state.bans.length}/4`, `${state.turn}/${state.size * 2}`, '', state.phase === 'final' ? '已锁定' : ''];
+    byId('phases').innerHTML = ['禁用', manual() ? '自选英雄' : '随机抽取', '阵容确认', '队内交换'].map((label, index) => {
+      const current = index === Math.min(3, active);
       const done = index < active;
       return `<div class="phase ${current ? 'active' : ''} ${done ? 'done' : ''}" ${current ? 'aria-current="step"' : ''}><b>${label}</b>${counts[index]}</div>`;
     }).join('');
   }
 
   function actionButton(label, action, type = 'primary', disabled = false) {
-    const allowed = action === 'copy' || (['start', 'final'].includes(action) ? canManage() : canAct(activeTeam()));
+    const allowed = action === 'copy' || (action === 'room-start' ? canManage()
+      : ['start', 'final'].includes(action) ? canManage() && (!roomDetails || roomAssigned()) : canAct(activeTeam()));
     return `<button type="button" data-action="${action}" class="${type}" ${disabled || !allowed ? 'disabled' : ''}>${label}</button>`;
   }
 
@@ -155,6 +171,12 @@
   }
 
   function renderStage() {
+    if (roomDetails && !roomAssigned()) {
+      viewStage({ badge: '联机候场', title: '等待随机分队',
+        note: `已登记 ${Object.keys(players).length}/${state.size * 2} 人，房主可以随时开始。`,
+        actions: roomDetails.role === 'host' ? actionButton('随机分队并开始 BP', 'room-start') : '' });
+      return;
+    }
     const team = activeTeam();
     const teamLabel = team < 0 ? '' : seatIdentity(team, activeIndex()) || `${sides[team]} · ${state.teams[team][0]}`;
     const preview = catalog.get(selectedHeroId);
@@ -191,7 +213,7 @@
           note: selectedHero ? `从${roleNames[selectedHero.role]}池选一位替换英雄。`
             : state.retired.every(Boolean) ? '双方已用完更换次数，可以锁定阵容。' : '每队可点选一个已选英雄，在同职责内手动更换一次。',
           actions: selectedHero ? actionButton('确认更换', 'reroll', `primary ${preview ? 'confirm-selection' : ''}`, !preview) + actionButton('取消', 'cancel-selection', 'quiet')
-            : actionButton('锁定阵容', 'final'), hero: preview ?? selectedHero ?? latest?.hero });
+            : actionButton('进入队内交换', 'final'), hero: preview ?? selectedHero ?? latest?.hero });
         return;
       }
       viewStage({ badge: '抽取完成',
@@ -199,7 +221,7 @@
         note: selectedHero ? `只在${roleNames[selectedHero.role]}池重抽，被换下的英雄本队本局禁用。`
           : state.retired.every(Boolean) ? '双方已用完重抽次数，可以锁定阵容。' : '每队可点选阵容中的一位英雄，重抽一次。',
         actions: selectedHero ? actionButton(`${sides[selectedTeam]}确认重抽`, 'reroll') + actionButton('取消', 'cancel-selection', 'quiet')
-          : actionButton('锁定阵容', 'final'), hero: selectedHero ?? latest?.hero });
+          : actionButton('进入队内交换', 'final'), hero: selectedHero ?? latest?.hero });
       return;
     }
   }
@@ -235,22 +257,32 @@
 
   function renderMatchup() {
     const matchup = byId('matchup');
-    const roles = Draft.roles(state.size);
+    const exchanging = state.phase === 'exchange';
     const teams = state.teams.map(([short, name], team) => {
+      const proposal = state.swaps[team];
+      const choosing = exchanging && swapSource?.team === team;
       const roster = state.picks[team].map((id, index) => {
         const hero = catalog.get(id);
-        const role = roles[index];
+        const role = hero.role;
+        const usable = exchanging ? !state.locked[team] && !proposal && (choosing || canAct(team, index)) : canAct(team, index);
+        const selected = (exchanging ? swapSource : matchSlot)?.team === team && (exchanging ? swapSource : matchSlot)?.index === index;
+        const marked = exchanging && (proposal?.from === index || proposal?.to === index);
+        const changed = !exchanging && state.lastChange?.team === team && state.lastChange.index === index;
         return `<li class="matchup-card">
+          <button type="button" class="matchup-pick ${marked ? 'swap-marked' : ''} ${changed ? 'matchup-changed' : ''}" data-match-team="${team}" data-match-index="${index}" aria-pressed="${selected}" ${usable ? '' : 'disabled'}>
           ${portrait(hero)}
           <div class="matchup-card-info"><span>${roleMarks[role]} ${roleNames[role]}</span><strong>${hero.name}</strong>${seatIdentity(team, index) ? `<small>${seatIdentity(team, index)}</small>` : ''}</div>
+          </button>
         </li>`;
       }).join('');
+      const swapControls = exchanging ? exchangeControls(team, proposal, choosing) : '';
       return `<section class="matchup-team ${team ? 'matchup-red' : 'matchup-blue'}" aria-label="${sides[team]}阵容">
         <header class="matchup-team-title">
           <span class="matchup-monogram" aria-hidden="true">${short}</span>
           <div><p>${sides[team]}</p><h3>${name}</h3></div>
         </header>
         <ul class="matchup-roster">${roster}</ul>
+        ${swapControls}
       </section>`;
     });
     const bans = state.bans.map(id => {
@@ -259,16 +291,50 @@
     }).join('');
     matchup.dataset.size = state.size;
     matchup.innerHTML = `<header class="matchup-heading">
-        <div><p>${state.size}v${state.size} · ${manual() ? '自选' : '随机'} BP</p><h2 id="matchup-title" tabindex="-1">阵容对抗</h2></div>
-        ${actionButton('复制阵容', 'copy', 'quiet')}
+        <div><p>${state.size}v${state.size} · ${manual() ? '自选' : '随机'} BP</p><h2 id="matchup-title" tabindex="-1">${exchanging ? '队内交换' : '阵容对抗'}</h2></div>
+        ${exchanging ? '' : actionButton('复制阵容', 'copy', 'quiet')}
       </header>
       <div class="matchup-sides">${teams[0]}<div class="matchup-vs" aria-hidden="true"><span>VS</span></div>${teams[1]}</div>
       <div class="matchup-bans"><h3>全局禁用</h3><ul>${bans}</ul></div>`;
   }
 
+  function exchangeControls(team, proposal, choosing) {
+    const button = (label, action, allowed = true) =>
+      `<button type="button" class="quiet" data-exchange="${action}" data-team="${team}" ${allowed ? '' : 'disabled'}>${label}</button>`;
+    if (state.locked[team]) return '<div class="exchange-actions"><p>本队已锁定</p></div>';
+    if (proposal) {
+      const [from, to] = [proposal.from, proposal.to].map(index => catalog.get(state.picks[team][index]).name);
+      const approve = canAct(team, proposal.to);
+      return `<div class="exchange-actions"><p>${from} ↔ ${to}</p>${button('同意交换', 'accept', approve)}
+        ${button('拒绝 / 取消', 'decline', approve || canAct(team, proposal.from))}</div>`;
+    }
+    return `<div class="exchange-actions"><p>${choosing ? '点选想交换的队友' : '点自己的英雄发起交换'}</p>
+      ${button('锁定本队阵容', 'lock', canAct(team, 0))}</div>`;
+  }
+
+  function renderMatchControls() {
+    const panel = byId('match-controls');
+    panel.hidden = state.phase !== 'final';
+    if (panel.hidden) return;
+    const change = state.lastChange;
+    const { team, index } = matchSlot ?? {};
+    const current = catalog.get(state.picks[team]?.[index]);
+    const options = current ? Draft.matchCandidates(state, HEROES, team, index) : [];
+    const summary = change ? `${seatIdentity(change.team, change.index) || sides[change.team]} 将${catalog.get(change.from).name}换成了${catalog.get(change.to).name}` : '';
+    panel.innerHTML = `<div class="pool-head"><div><h2 id="match-controls-title">对战中换英雄</h2>
+      <p>${current ? `${seatIdentity(team, index) || sides[team]} · 当前 ${current.name} · ${roleNames[current.role]}` : '点选上方的英雄卡，再随机或自选同职责英雄。'}</p></div></div>
+      ${current ? `<form id="match-change-form" class="match-change-form">
+        <label>换人方式 <select name="mode"><option value="random" ${matchMode === 'random' ? 'selected' : ''}>随机</option><option value="manual" ${matchMode === 'manual' ? 'selected' : ''}>自选</option></select></label>
+        ${matchMode === 'manual' ? `<label>新英雄 <select name="hero" required><option value="">请选择</option>${options.map(hero =>
+          `<option value="${hero.id}" ${matchHero === hero.id ? 'selected' : ''}>${hero.name}</option>`).join('')}</select></label>` : ''}
+        <button type="submit" class="primary" ${options.length ? '' : 'disabled'}>${matchMode === 'random' ? '随机换英雄' : '确认更换'}</button>
+      </form>` : ''}
+      ${summary ? `<p class="match-change-note" role="status">${summary}</p>` : ''}`;
+  }
+
   function render() {
     const started = state.bans.length > 0;
-    const joined = Object.keys(members[0]).length + Object.keys(members[1]).length > 1;
+    const joined = Object.keys(players).length > 1;
     for (const button of byId('modes').querySelectorAll('button')) {
       button.disabled = started || rolling || joined || !canManage();
       button.setAttribute('aria-pressed', Number(button.dataset.size) === state.size);
@@ -281,10 +347,10 @@
     byId('shuffle').disabled = started || rolling || !canManage();
     byId('new').disabled = rolling || !canManage();
     renderPhases();
-    const finished = state.phase === 'final';
-    byId('draft-arena').hidden = finished;
-    byId('matchup').hidden = !finished;
-    if (finished) renderMatchup();
+    const showingLineups = state.phase === 'exchange' || state.phase === 'final';
+    byId('draft-arena').hidden = showingLineups;
+    byId('matchup').hidden = !showingLineups;
+    if (showingLineups) renderMatchup();
     else {
       renderTeams();
       if (motion) paintMotion();
@@ -292,6 +358,7 @@
       renderFilters();
     }
     renderPool();
+    renderMatchControls();
   }
 
   function reset(size) {
@@ -300,6 +367,9 @@
     query = '';
     selectedHeroId = selectedSlot = latest = null;
     motion = landed = null;
+    swapSource = matchSlot = null;
+    matchMode = 'random';
+    matchHero = '';
     byId('search').value = '';
     save();
     render();
@@ -437,7 +507,8 @@
     const lines = state.teams.map((team, index) => {
       const heroes = state.picks[index].map((id, slot) => {
         const name = seatIdentity(index, slot);
-        return `${roleNames[Draft.roles(state.size)[slot]]} ${catalog.get(id).name}${name ? `（${name}）` : ''}`;
+        const hero = catalog.get(id);
+        return `${roleNames[hero.role]} ${hero.name}${name ? `（${name}）` : ''}`;
       });
       return `${sides[index]} ${team[1]}：${heroes.join(' / ')}`;
     });
@@ -537,21 +608,26 @@
   });
   byId('stage-content').addEventListener('click', event => {
     const button = event.target.closest('[data-action]');
-    if (button && !button.disabled) act(button.dataset.action);
+    if (!button || button.disabled) return;
+    if (button.dataset.action === 'room-start') startRoom();
+    else act(button.dataset.action);
   });
 
   function act(action, data) {
     if (!roomDetails) return applyAction(action, data, null);
     if (!room?.ready()) return;
-    if (roomDetails.role === 'player') void room.command(action, data);
-    if (roomDetails.role === 'host') applyAction(action, data, captain);
+    if (roomDetails.role === 'guest' && personalSeat()) void room.command(action, data);
+    if (roomDetails.role === 'host' && personalSeat()) applyAction(action, data, personalSeat(), true);
   }
 
-  function applyAction(action, data, actor) {
+  function applyAction(action, data, actor, host = false) {
     if (rolling) return false;
     const active = activeTeam();
+    if (['swap-request', 'swap-accept', 'swap-decline', 'team-lock', 'match-change'].includes(action)) {
+      return applyLineupAction(action, data, actor);
+    }
     if (['start', 'final'].includes(action)) {
-      if (actor !== null && actor !== captain) return false;
+      if (actor !== null && !host) return false;
     } else if (action !== 'slot' && !controls(actor, active, activeIndex())) return false;
     switch (action) {
       case 'preview': {
@@ -607,9 +683,8 @@
         selectedHeroId = null;
         break;
       case 'final':
-        if (state.phase !== 'reroll') return false;
+        if (!Draft.beginExchange(state)) return false;
         selectedSlot = selectedHeroId = null;
-        state.phase = 'final';
         break;
       default:
         return false;
@@ -617,17 +692,87 @@
     save();
     render();
     syncRoom();
-    if (state.phase === 'final') {
+    if (state.phase === 'exchange') {
       byId('matchup-title').focus({ preventScroll: true });
       byId('matchup').scrollIntoView({ block: 'nearest' });
-    } else if (action !== 'slot' || actor === null || actor === captain) {
+    } else if (action !== 'slot' || actor === null || host) {
       byId('stage-content').querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
     }
     return true;
   }
+
+  function applyLineupAction(action, data, actor) {
+    const { team, index, to, mode, hero, round, expected } = data ?? {};
+    if (![0, 1].includes(team)) return false;
+    let changed = false;
+    switch (action) {
+      case 'swap-request':
+        changed = controls(actor, team, index) && Draft.requestSwap(state, team, index, to);
+        break;
+      case 'swap-accept':
+      case 'swap-decline': {
+        const proposal = state.swaps[team];
+        const accept = action === 'swap-accept';
+        changed = Boolean(proposal && (controls(actor, team, proposal.to) || !accept && controls(actor, team, proposal.from))
+          && Draft.settleSwap(state, team, accept));
+        break;
+      }
+      case 'team-lock':
+        changed = round === state.round && controls(actor, team, 0) && Draft.lockLineup(state, team);
+        break;
+      case 'match-change':
+        changed = round === state.round && ['random', 'manual'].includes(mode) && Number.isInteger(index) &&
+          expected === state.picks[team][index] && controls(actor, team, index)
+          && Draft.matchChange(state, HEROES, team, index, mode, hero);
+        break;
+    }
+    if (!changed) return false;
+    save();
+    render();
+    syncRoom();
+    return true;
+  }
   byId('matchup').addEventListener('click', event => {
     const button = event.target.closest('[data-action="copy"]');
-    if (button) copyResult(button);
+    if (button) return copyResult(button);
+    const exchange = event.target.closest('[data-exchange]');
+    if (exchange && !exchange.disabled) {
+      const action = exchange.dataset.exchange;
+      return act(action === 'lock' ? 'team-lock' : 'swap-' + action, { team: Number(exchange.dataset.team), round: state.round });
+    }
+    const card = event.target.closest('[data-match-team]');
+    if (!card || card.disabled) return;
+    const team = Number(card.dataset.matchTeam);
+    const index = Number(card.dataset.matchIndex);
+    if (state.phase === 'exchange') {
+      if (swapSource?.team === team) {
+        const from = swapSource.index;
+        swapSource = null;
+        if (from !== index) act('swap-request', { team, index: from, to: index });
+      } else swapSource = { team, index };
+      renderMatchup();
+      return;
+    }
+    matchSlot = { team, index };
+    matchHero = '';
+    renderMatchup();
+    renderMatchControls();
+    byId('match-controls').scrollIntoView({ block: 'nearest' });
+  });
+  byId('match-controls').addEventListener('change', event => {
+    if (event.target.name === 'mode') {
+      matchMode = event.target.value;
+      matchHero = '';
+      renderMatchControls();
+    } else if (event.target.name === 'hero') matchHero = event.target.value;
+  });
+  byId('match-controls').addEventListener('submit', event => {
+    event.preventDefault();
+    if (!matchSlot || !canAct(matchSlot.team, matchSlot.index) || matchMode === 'manual' && !matchHero) return;
+    const hero = matchHero;
+    matchHero = '';
+    const expected = state.picks[matchSlot.team][matchSlot.index];
+    act('match-change', { ...matchSlot, mode: matchMode, hero, round: state.round, expected });
   });
   for (const id of ['blue', 'red']) {
     byId(id).addEventListener('click', event => {
@@ -642,6 +787,7 @@
   const onlineDialog = byId('online-dialog');
   let viewerName = '';
   let nameRequested = false;
+  let joiningProfile = false;
   const connectionLabels = {
     connecting: '正在连接房间…',
     waiting: '已连接，等待房主同步…',
@@ -653,8 +799,9 @@
   function renderOnline() {
     const role = roomDetails?.role;
     const actor = personalSeat();
-    const name = actor ? seatIdentity(actor.team, actor.index) : viewerName;
-    const label = actor ? `${sides[actor.team]}${actor.index === 0 ? '队长' : ` ${actor.index + 1} 号位`}` : '观战';
+    const joined = players[room?.key];
+    const name = actor ? seatIdentity(actor.team, actor.index) : joined || (role === 'host' ? roomDetails.name : viewerName);
+    const label = actor ? `${sides[actor.team]}${actor.index === 0 ? '队长' : ` ${actor.index + 1} 号位`}` : viewerName ? '观战' : name ? `候场 ${Object.keys(players).length}/${state.size * 2}` : '等待加入';
     const text = role ? `${name ? `${name} · ` : ''}${label} · ${connectionLabels[roomStatus] ?? '正在连接房间…'}` : '';
     byId('online-notice').hidden = !text;
     byId('online-notice').textContent = text;
@@ -663,14 +810,22 @@
     byId('online-session').hidden = !role;
     byId('online-invites').hidden = role !== 'host';
     byId('online-profile').hidden = !role || role === 'host' || Boolean(name);
-    byId('online-profile').querySelector('button').disabled = role === 'player' && !room?.ready();
+    byId('online-profile').querySelector('button').disabled = role === 'guest' && !room?.ready();
+    byId('join-as-player').hidden = roomAssigned();
+    byId('room-start').hidden = roomAssigned();
+    byId('room-start').disabled = !canManage();
     if (role === 'host') {
+      if (!roomAssigned()) {
+        byId('invite-seats').innerHTML = Object.entries(players).map(([key, player]) =>
+          `<div class="lobby-player"><span>${player}</span>${key === roomDetails.key ? '' :
+            `<button class="quiet" data-remove-player="${key}" type="button" aria-label="移出 ${player}">移出</button>`}</div>`).join('');
+        return;
+      }
       const groups = sides.map((side, team) => {
         const buttons = Draft.roles(state.size).map((position, index) => {
-          if (!team && !index) return '<span>1 号 · 队长（你）</span>';
           const note = index ? roleNames[position] : '队长';
-          const label = seatName(team, index) || `${index + 1} 号 · ${note}`;
-          return `<button type="button" class="quiet" data-copy-seat="${team}-${index}" title="复制${side}${index + 1}号位邀请">${label} · 复制</button>`;
+          const label = `${index + 1} 号 · ${note} · ${seatName(team, index) ?? '空位'}`;
+          return `<span>${label}</span>`;
         }).join('');
         return `<section><h3>${side}</h3>${buttons}</section>`;
       });
@@ -685,13 +840,17 @@
   function applySnapshot(snapshot) {
     if (snapshot?.version === appliedVersion) return;
     const next = snapshot?.state;
-    if (!next || ![5, 6].includes(next.size) || !['ban', 'pick', 'reroll', 'final'].includes(next.phase) ||
+    if (!next || ![5, 6].includes(next.size) || !['ban', 'pick', 'reroll', 'exchange', 'final'].includes(next.phase) ||
         !['manual', 'random'].includes(next.pickMode) || !Number.isInteger(next.turn) || next.turn < 0 || next.turn > next.size * 2 ||
         !Array.isArray(next.teams) || next.teams.length !== 2 || !next.teams.every(Draft.knownTeam) ||
         !Array.isArray(next.bans) || next.bans.length > 4 || !next.bans.every(knownHero) ||
         !Array.isArray(next.picks) || next.picks.length !== 2 ||
         !next.picks.every(picks => Array.isArray(picks) && picks.length <= next.size && picks.every(knownHero)) ||
-        !Array.isArray(next.retired) || next.retired.length !== 2 || !next.retired.every(id => id === null || knownHero(id))) return;
+        !Array.isArray(next.retired) || next.retired.length !== 2 || !next.retired.every(id => id === null || knownHero(id)) ||
+        !Array.isArray(next.locked) || next.locked.length !== 2 || !next.locked.every(lock => typeof lock === 'boolean') ||
+        !Array.isArray(next.swaps) || next.swaps.length !== 2 ||
+        !next.swaps.every((swap, team) => swap === null || [swap.from, swap.to].every(index => Number.isInteger(index) && next.picks[team][index])) ||
+        next.lastChange && (!knownHero(next.lastChange.from) || !knownHero(next.lastChange.to) || ![0, 1].includes(next.lastChange.team))) return;
     appliedVersion = snapshot.version;
     const slot = snapshot.selectedSlot;
     const frame = snapshot.motion;
@@ -704,6 +863,14 @@
       Draft.roles(state.size).map((_, index) => [index, snapshot.members?.[team]?.[index]])
         .filter(([, name]) => validName(name))
     ));
+    seatOwners = [0, 1].map(team => Object.fromEntries(
+      Draft.roles(state.size).map((_, index) => [index, snapshot.seatOwners?.[team]?.[index]])
+        .filter(([, key]) => typeof key === 'string' && /^[\w-]{87}$/.test(key))
+    ));
+    players = Object.fromEntries(Object.entries(snapshot.players ?? {}).filter(([key, name]) => /^[\w-]{87}$/.test(key) && validName(name)));
+    if (swapSource && (next.phase !== 'exchange' || next.locked[swapSource.team] || next.swaps[swapSource.team])) swapSource = null;
+    if (matchSlot && next.phase !== 'final') matchSlot = null;
+    if (matchSlot && matchHero && !Draft.matchCandidates(state, HEROES, matchSlot.team, matchSlot.index).some(hero => hero.id === matchHero)) matchHero = '';
     selectedHeroId = knownHero(snapshot.selectedHeroId) ? snapshot.selectedHeroId : null;
     selectedSlot = slot && [0, 1].includes(slot.team) && Number.isInteger(slot.index) && next.picks[slot.team][slot.index] ? slot : null;
     const prior = snapshot.latest;
@@ -718,27 +885,51 @@
       void animateFlight(catalog.get(motion.heroId), motion.team, motion.slotKey, motion.kind === 'ban');
     }
     renderOnline();
-    const actor = personalSeat();
-    if (actor && nameRequested && seatName(actor.team, actor.index)) {
+    if (players[room?.key] && joiningProfile) {
       nameRequested = false;
+      joiningProfile = false;
       if (onlineDialog.open) onlineDialog.close();
     }
   }
 
-  function receivePlayer(action, data, seat) {
-    const actor = parseSeat(seat);
-    if (actor.index >= state.size) return false;
-    if (action === 'name') {
-      if (!validName(data) || seatName(actor.team, actor.index)) return false;
-      members[actor.team][actor.index] = data;
+  function receivePlayer(action, data, key) {
+    const actor = seatFor(key);
+    if (action === 'join') {
+      if (players[key] || roomAssigned() || Object.keys(players).length >= state.size * 2 || !validName(data) ||
+          Object.values(players).some(name => name.toLowerCase() === data.toLowerCase())) return false;
+      players[key] = data;
       save();
       renderOnline();
       render();
       syncRoom();
       return true;
     }
-    if (!seatName(actor.team, actor.index)) return false;
+    if (action === 'leave-lobby') return removeWaitingPlayer(key);
+    if (!actor || actor.index >= state.size || !seatName(actor.team, actor.index)) return false;
     return applyAction(action, data, actor);
+  }
+
+  function removeWaitingPlayer(key) {
+    if (roomAssigned() || !players[key] || key === roomDetails.key) return false;
+    delete players[key];
+    save();
+    renderOnline();
+    render();
+    syncRoom();
+    return true;
+  }
+
+  function startRoom() {
+    if (roomDetails?.role !== 'host' || !canManage() || roomAssigned()) return;
+    const teams = Draft.randomTeams(players, state.size);
+    if (!teams) return;
+    members = teams.members;
+    seatOwners = teams.owners;
+    save();
+    renderOnline();
+    render();
+    syncRoom();
+    if (onlineDialog.open) onlineDialog.close();
   }
 
   async function enterRoom(details) {
@@ -747,13 +938,18 @@
     roomStatus = 'connecting';
     localState = state;
     if (details.role === 'host') {
-      state = details.state ?? structuredClone(state);
-      members = details.members ?? [{ 0: details.name }, {}];
+      state = details.state ?? Draft.create(state.size, state.teams, state.pickMode);
+      members = details.members ?? [{}, {}];
+      seatOwners = details.seatOwners ?? [{}, {}];
+      players = details.players ?? { [details.key]: details.name };
     }
     selectedHeroId = selectedSlot = latest = motion = landed = null;
     renderOnline();
     render();
-    if (details.role !== 'host' && !onlineDialog.open) onlineDialog.showModal();
+    if (details.role !== 'host') {
+      joiningProfile = true;
+      if (!onlineDialog.open) onlineDialog.showModal();
+    }
     try {
       const connected = await OnlineDraft.connect(details, status => {
         const changed = roomStatus !== status;
@@ -769,6 +965,7 @@
       }
       room = connected;
       if (details.role === 'host') {
+        byId('shared-room-link').value = OnlineDraft.inviteLink(details);
         save();
         syncRoom();
       }
@@ -788,8 +985,13 @@
     localState = null;
     appliedVersion = null;
     members = [{}, {}];
+    seatOwners = [{}, {}];
+    players = {};
+    swapSource = matchSlot = null;
+    matchHero = '';
     viewerName = '';
     nameRequested = false;
+    joiningProfile = false;
     rolling = false;
     selectedHeroId = selectedSlot = latest = motion = landed = null;
     OnlineDraft.rememberHost(null);
@@ -801,10 +1003,14 @@
 
   byId('online').addEventListener('click', () => onlineDialog.showModal());
   byId('online-close').addEventListener('click', () => onlineDialog.close());
-  byId('online-leave').addEventListener('click', () => {
+  byId('room-start').addEventListener('click', startRoom);
+  byId('online-leave').addEventListener('click', async () => {
     if (rolling && roomDetails?.role === 'host') {
       byId('online-status').textContent = '请等当前锁定动画结束，再退出房间。';
       return;
+    }
+    if (roomDetails?.role === 'guest' && !roomAssigned() && players[room?.key]) {
+      await room.command('leave-lobby');
     }
     leaveRoom();
   });
@@ -840,29 +1046,33 @@
       byId('online-status').textContent = '请填写游戏 ID，可用中英文、数字和 # . _ -。';
       return;
     }
-    if (roomDetails?.role === 'viewer') {
+    if (event.submitter?.value === 'viewer') {
       viewerName = name;
+      joiningProfile = false;
       renderOnline();
       onlineDialog.close();
       return;
     }
     nameRequested = true;
-    void room?.command('name', name);
+    byId('online-status').textContent = '正在登记…';
+    void room?.command('join', name);
+    setTimeout(() => {
+      if (!players[room?.key] && nameRequested) {
+        nameRequested = false;
+        byId('online-status').textContent = '登记失败。请检查人数是否已满，或换一个未使用的 ID。';
+      }
+    }, 2500);
   });
-  byId('online-invites').addEventListener('click', async event => {
-    const button = event.target.closest('[data-copy-seat]');
-    if (!button) return;
-    const seat = button.dataset.copySeat;
-    const link = await OnlineDraft.inviteLink(roomDetails, seat === 'viewer' ? null : seat);
+  byId('invite-seats').addEventListener('click', event => {
+    const member = event.target.closest('[data-remove-player]');
+    if (member && canManage()) removeWaitingPlayer(member.dataset.removePlayer);
+  });
+  byId('copy-room-link').addEventListener('click', async () => {
+    const input = byId('shared-room-link');
     try {
-      await navigator.clipboard.writeText(link);
+      await navigator.clipboard.writeText(input.value);
       byId('online-status').textContent = '邀请链接已复制。';
     } catch {
-      const input = document.createElement('input');
-      input.value = link;
-      input.className = 'online-name';
-      input.readOnly = true;
-      byId('invite-seats').append(input);
       input.focus();
       input.select();
       byId('online-status').textContent = '链接已选中，请手动复制。';
