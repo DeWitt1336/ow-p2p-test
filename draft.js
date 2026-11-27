@@ -13,8 +13,8 @@ const Draft = (() => {
   const firstPickCount = 6;
   const mapTypes = [
     { name: '控制', maps: ['漓江塔', '伊利奥斯', '尼泊尔', '绿洲城', '釜山', '南极半岛', '萨摩亚'] },
-    { name: '运载目标', maps: ['多拉多', '66号公路', '监测站：直布罗陀', '渣客镇', '里阿尔托', '哈瓦那', '皇家赛道', '香巴里寺院'] },
-    { name: '混合', maps: ['国王大道', '好莱坞', '努巴尼', '艾兴瓦尔德', '暴雪世界', '中城', '帕拉伊苏'] },
+    { name: '运载目标', attackSide: true, maps: ['多拉多', '66号公路', '监测站：直布罗陀', '渣客镇', '里阿尔托', '哈瓦那', '皇家赛道', '香巴里寺院'] },
+    { name: '混合', attackSide: true, maps: ['国王大道', '好莱坞', '努巴尼', '艾兴瓦尔德', '暴雪世界', '中城', '帕拉伊苏'] },
     { name: '机动推进', maps: ['新皇后街', '斗兽场', '埃斯佩兰萨', '鲁纳塞彼'] },
     { name: '闪点作战', maps: ['新渣客城', '苏拉瓦萨', '阿特利斯'] }
   ];
@@ -32,8 +32,12 @@ const Draft = (() => {
   }
 
   function drawMaps(state) {
+    const attackingTeams = shuffle([0, 1]);
     state.maps = shuffle(mapTypes.map((_, index) => index))
-      .map(type => ({ type, map: choose(mapTypes[type].maps) }));
+      .map(type => ({
+        type, map: choose(mapTypes[type].maps),
+        ...(mapTypes[type].attackSide ? { attack: attackingTeams.shift() } : {})
+      }));
     state.mapStarted = Date.now();
     state.phase = 'maps';
   }

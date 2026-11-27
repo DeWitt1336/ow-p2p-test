@@ -7,11 +7,11 @@
 <meta name="description" content="守望先锋同屏 BP，支持随机抽取和自选，以及 5v5 和 6v6。">
 <title>乱斗选秀 · 守望先锋 BP</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='8' fill='%2314131e'/%3E%3Cpath d='M20 5 35 20 20 35 5 20Z M20 12 28 20 20 28 12 20Z' fill='%23dfbc7e' fill-rule='evenodd'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=matchup">
 <script defer src="heroes.js"></script>
-<script defer src="draft.js"></script>
+<script defer src="draft.js?v=matchup"></script>
 <script defer src="online.js"></script>
-<script defer src="app.js"></script>
+<script defer src="app.js?v=matchup"></script>
 </head>
 <body>
 <header class="topbar">
@@ -26,7 +26,7 @@
   </div>
 </header>
 <main class="shell">
-  <section class="match-head" aria-labelledby="title">
+  <section id="match-head" class="match-head" aria-labelledby="title">
     <div><p class="eyebrow"><span></span> 守望先锋 · 同屏 BP</p><h1 id="title">英雄随机选秀</h1></div>
     <div class="match-settings"><div id="pick-modes" class="segments" aria-label="选人方式">
       <button type="button" data-pick-mode="random" aria-pressed="true">随机</button>
@@ -50,7 +50,6 @@
     <section id="red" class="team red" aria-label="红队阵容"></section>
   </div>
   <section id="matchup" class="matchup" aria-labelledby="matchup-title" hidden></section>
-  <section id="match-controls" class="pool" aria-labelledby="match-controls-title" hidden></section>
   <section id="pool-section" class="pool" aria-labelledby="pool-title">
     <div class="pool-head">
       <div><h2 id="pool-title">英雄池</h2><p id="pool-note">双方全局禁用 · 可跨职责选择</p></div>
@@ -63,9 +62,9 @@
 </main>
 <audio id="background-music" preload="metadata" loop src="bgm.mp3"></audio>
 <dialog id="dialog"><form method="dialog">
-  <div class="dialog-head"><h2 id="dialog-title"></h2><button type="submit" value="cancel" class="quiet" aria-label="关闭">×</button></div>
+  <div class="dialog-head"><h2 id="dialog-title"></h2><button type="submit" value="cancel" class="quiet" formnovalidate aria-label="关闭">×</button></div>
   <div id="dialog-body"></div>
-  <div class="dialog-actions"><button type="submit" id="dialog-cancel" value="cancel" class="quiet">返回</button><button type="submit" id="dialog-confirm" value="ok" class="primary">确认</button></div>
+  <div class="dialog-actions"><button type="submit" id="dialog-cancel" value="cancel" class="quiet" formnovalidate>返回</button><button type="submit" id="dialog-confirm" value="ok" class="primary">确认</button></div>
 </form></dialog>
 <div id="live" class="sr-only" aria-live="polite"></div>
 <dialog id="online-dialog">
