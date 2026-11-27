@@ -1,146 +1,88 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>守望先锋 BP 联机测试</title>
-  <style>
-    :root { color-scheme: dark; font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif; }
-    * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; background: #101722; color: #eef3fb; padding: 28px 16px; }
-    main { max-width: 760px; margin: 0 auto; }
-    h1 { margin: 0 0 8px; font-size: 28px; }
-    .sub { color: #aebbd0; margin: 0 0 22px; }
-    section { background: #1a2636; border: 1px solid #34465e; border-radius: 14px; padding: 18px; margin: 14px 0; }
-    label { display: block; font-weight: 650; margin-bottom: 8px; }
-    input, button { font: inherit; border-radius: 9px; padding: 11px 13px; }
-    input { width: 100%; background: #0e1723; color: white; border: 1px solid #536780; }
-    button { border: 0; background: #d0ad62; color: #151a22; font-weight: 750; cursor: pointer; }
-    button:disabled { opacity: .45; cursor: not-allowed; }
-    .controls { display: grid; grid-template-columns: 1fr auto auto; gap: 9px; align-items: end; }
-    .status { color: #f1c66f; font-weight: 700; }
-    #log { height: 310px; overflow: auto; white-space: pre-wrap; background: #0c121b; border-radius: 10px; padding: 13px; line-height: 1.55; }
-    .send { display: grid; grid-template-columns: 1fr auto; gap: 9px; margin-top: 12px; }
-    .hint { color: #aebbd0; font-size: 13px; line-height: 1.6; }
-    @media (max-width: 560px) { .controls { grid-template-columns: 1fr 1fr; } .controls input { grid-column: 1 / -1; } }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111019">
+<meta name="description" content="守望先锋同屏 BP，支持随机抽取和自选，以及 5v5 和 6v6。">
+<title>乱斗选秀 · 守望先锋 BP</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='8' fill='%2314131e'/%3E%3Cpath d='M20 5 35 20 20 35 5 20Z M20 12 28 20 20 28 12 20Z' fill='%23dfbc7e' fill-rule='evenodd'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+<script defer src="heroes.js"></script>
+<script defer src="draft.js"></script>
+<script defer src="online.js"></script>
+<script defer src="app.js"></script>
 </head>
 <body>
-<main>
-  <h1>守望先锋 BP 联机测试</h1>
-  <p class="sub">Cloudflare Durable Objects + WebSocket · 最多 12 人</p>
-
-  <section>
-    <div class="controls">
-      <div>
-        <label for="room">房间号</label>
-        <input id="room" maxlength="64" value="test123" placeholder="输入相同房间号">
-      </div>
-      <button id="join">加入房间</button>
-      <button id="leave" disabled>断开连接</button>
+<header class="topbar">
+  <div class="shell top-inner">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">◈</span><div><strong>乱斗选秀</strong><small>OVERWATCH DRAFT</small></div></div>
+    <div class="top-controls">
+      <button type="button" id="music" class="quiet" aria-pressed="false"><span aria-hidden="true">♫</span> <span id="music-text">音乐</span></button>
+      <button type="button" id="rules" class="quiet"><span aria-hidden="true">ⓘ</span> 规则</button>
+      <button type="button" id="online" class="quiet online-button">联机</button>
+      <button type="button" id="new" class="quiet new"><span aria-hidden="true">↻</span> 新一局</button>
     </div>
-    <p>连接状态：<span id="status" class="status">未连接</span></p>
-    <p class="hint">把同一个房间号发给朋友。双方都打开这个网页并加入相同房间号，即可互相发送测试消息。</p>
+  </div>
+</header>
+<main class="shell">
+  <section class="match-head" aria-labelledby="title">
+    <div><p class="eyebrow"><span></span> 守望先锋 · 同屏 BP</p><h1 id="title">英雄随机选秀</h1></div>
+    <div class="match-settings"><div id="pick-modes" class="segments" aria-label="选人方式">
+      <button type="button" data-pick-mode="random" aria-pressed="true">随机</button>
+      <button type="button" data-pick-mode="manual" aria-pressed="false">自选</button>
+    </div><div id="modes" class="segments" aria-label="对局人数">
+      <button type="button" data-size="5" aria-pressed="true">5v5</button>
+      <button type="button" data-size="6" aria-pressed="false">6v6</button>
+    </div><button type="button" id="shuffle" class="quiet shuffle"><span aria-hidden="true">⇄</span> 换战队</button></div>
   </section>
-
-  <section>
-    <label>连接日志</label>
-    <div id="log" aria-live="polite">等待连接……</div>
-    <div class="send">
-      <input id="message" placeholder="输入测试消息，按 Enter 发送" disabled>
-      <button id="send" disabled>发送</button>
+  <aside id="online-notice" class="online-notice" aria-live="polite" hidden></aside>
+  <nav id="phases" class="phases" aria-label="当前阶段"></nav>
+  <div id="draft-arena" class="arena">
+    <section id="blue" class="team blue" aria-label="蓝队阵容"></section>
+    <section id="stage" class="stage" aria-label="当前操作">
+      <div class="stage-art" aria-hidden="true"><div class="frame"></div><img class="flank-art left" src="heroes/genji.png" alt=""><img class="flank-art right" src="heroes/kiriko.png" alt=""><div class="ring"></div><div class="stage-shade"></div></div>
+      <div id="spotlight" class="spotlight"></div>
+      <div id="stage-content" class="stage-content"></div>
+    </section>
+    <section id="red" class="team red" aria-label="红队阵容"></section>
+  </div>
+  <section id="matchup" class="matchup" aria-labelledby="matchup-title" hidden></section>
+  <section id="pool-section" class="pool" aria-labelledby="pool-title">
+    <div class="pool-head">
+      <div><h2 id="pool-title">英雄池</h2><p id="pool-note">双方全局禁用 · 可跨职责选择</p></div>
+      <label class="search"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="搜索英雄" autocomplete="off" aria-label="搜索英雄"></label>
     </div>
+    <div id="filters" class="filters" aria-label="筛选职责"></div>
+    <div id="pool" class="hero-grid"></div>
   </section>
+  <footer>英雄资料与立绘来自暴雪娱乐 · 非官方同屏选秀工具</footer>
 </main>
-<script>
-(() => {
-  const SERVER = "wss://ow-bp-server.caijunyan123.workers.dev";
-  const $ = id => document.getElementById(id);
-  let socket = null;
-  let nickname = "玩家-" + Math.random().toString(36).slice(2, 6);
-
-  function log(text) {
-    const box = $("log");
-    const stamp = new Date().toLocaleTimeString();
-    box.textContent += `\n[${stamp}] ${text}`;
-    box.scrollTop = box.scrollHeight;
-  }
-
-  function setConnected(connected, statusText) {
-    $("status").textContent = statusText;
-    $("join").disabled = connected;
-    $("leave").disabled = !connected;
-    $("message").disabled = !connected;
-    $("send").disabled = !connected;
-    $("room").disabled = connected;
-  }
-
-  function disconnect() {
-    if (socket) {
-      const old = socket;
-      socket = null;
-      old.close();
-    }
-    setConnected(false, "未连接");
-  }
-
-  $("join").addEventListener("click", () => {
-    const room = $("room").value.trim();
-    if (!room || !/^[a-zA-Z0-9_-]{1,64}$/.test(room)) {
-      log("房间号只能包含英文字母、数字、下划线和短横线，长度 1–64。");
-      return;
-    }
-
-    $("log").textContent = "正在连接……";
-    setConnected(false, "正在连接");
-    const ws = new WebSocket(`${SERVER}/room/${encodeURIComponent(room)}`);
-    socket = ws;
-
-    ws.addEventListener("open", () => {
-      if (socket !== ws) return;
-      setConnected(true, "已连接 · 房间 " + room);
-      log("WebSocket 已连接，昵称：" + nickname);
-    });
-
-    ws.addEventListener("message", event => {
-      let data;
-      try { data = JSON.parse(event.data); }
-      catch { log("收到非 JSON 消息：" + event.data); return; }
-
-      if (data.type === "system") log("系统：" + data.message);
-      else if (data.type === "message") log((data.sender || "玩家") + "：" + data.message);
-      else log("收到消息：" + JSON.stringify(data));
-    });
-
-    ws.addEventListener("error", () => {
-      log("连接发生错误。请检查服务器部署状态及网络是否允许 WebSocket。");
-    });
-
-    ws.addEventListener("close", event => {
-      if (socket !== ws) return;
-      socket = null;
-      setConnected(false, "连接已断开");
-      log(`连接关闭（代码 ${event.code}）`);
-    });
-  });
-
-  function sendMessage() {
-    const text = $("message").value.trim();
-    if (!text || !socket || socket.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify({
-      type: "message",
-      sender: nickname,
-      message: text
-    }));
-    $("message").value = "";
-  }
-
-  $("send").addEventListener("click", sendMessage);
-  $("message").addEventListener("keydown", event => {
-    if (event.key === "Enter") sendMessage();
-  });
-  $("leave").addEventListener("click", disconnect);
-})();
-</script>
+<audio id="background-music" preload="metadata" loop src="bgm.mp3"></audio>
+<dialog id="dialog"><form method="dialog">
+  <div class="dialog-head"><h2 id="dialog-title"></h2><button type="submit" value="cancel" class="quiet" aria-label="关闭">×</button></div>
+  <div id="dialog-body"></div>
+  <div class="dialog-actions"><button type="submit" value="cancel" class="quiet">返回</button><button type="submit" id="dialog-confirm" value="ok" class="primary">确认</button></div>
+</form></dialog>
+<div id="live" class="sr-only" aria-live="polite"></div>
+<dialog id="online-dialog">
+  <div class="dialog-head"><h2>联机房间</h2><button type="button" id="online-close" class="quiet" aria-label="关闭">×</button></div>
+  <p id="online-status" role="status"></p>
+  <div id="online-entry">
+    <p>房主担任蓝队队长。每个位置有独立邀请，队员轮到自己时操作。</p>
+    <label for="host-name">你的游戏 ID</label>
+    <input id="host-name" class="online-name" maxlength="24" placeholder="例如 DeWitt#1336">
+    <button id="online-create" class="primary" type="button">创建房间</button>
+    <form id="online-join"><label for="online-link">或粘贴邀请链接</label><div class="online-line"><input id="online-link" type="url" required placeholder="https://…"><button class="quiet" type="submit">加入</button></div></form>
+  </div>
+  <div id="online-invites" hidden>
+    <p>按位置把链接发给队员，每条链接给一人。对局期间请保持房主页开着。</p>
+    <div id="invite-seats" class="invite-seats"></div>
+    <button type="button" class="quiet" data-copy-seat="viewer">复制观战链接</button>
+  </div>
+  <form id="online-profile" hidden><label for="player-name">你的游戏 ID</label><div class="online-line"><input id="player-name" maxlength="24" required placeholder="例如 DeWitt#1336"><button type="submit" class="primary">确认身份</button></div></form>
+  <div id="online-session" hidden><button type="button" id="online-leave" class="quiet">退出联机</button></div>
+</dialog>
+<script nomodule>document.getElementById('stage-content').textContent='请用新版浏览器打开此页面。';</script>
 </body>
 </html>
